@@ -1,0 +1,6 @@
+{
+  "name": "Aarini Sarees",
+  "description": "Timeless handwoven Indian sarees — Banarasi, Kanchipuram, Paithani, Chanderi & Tussar silk e-commerce storefront and operations studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

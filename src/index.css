@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+:root {
+  --color-primary-maroon: #800E30;
+  --color-dark-maroon: #650B26;
+  --color-rose: #C94461;
+  --color-soft-blush: #FAEEE7;
+  --color-cream-bg: #FCF7F2;
+  --color-soft-cream: #F8EAE1;
+  --color-beige: #F4E2D6;
+  --color-muted-border: rgba(165, 108, 78, 0.22);
+  --color-white: #FFFFFF;
+  --color-text-primary: #292020;
+  --color-text-secondary: #75645E;
+  --color-gold-accent: #D4A15A;
+  --color-light-gold: #F6E1B7;
+  --color-success-bg: #DDF1E2;
+  --color-error-bg: #FFE4E4;
+  --color-info-bg: #E9DEF8;
+  --font-serif: 'Playfair Display', Georgia, Cambria, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  --shadow-card: 0 5px 16px rgba(85, 35, 25, 0.095), 0 1px 4px rgba(85, 35, 25, 0.04);
+  --shadow-card-hover: 0 10px 26px rgba(85, 35, 25, 0.14);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-cream-bg);
+    color: var(--color-text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, .font-serif {
+    font-family: var(--font-serif);
+  }
+}
+
+.aarini-card {
+  background: var(--color-white);
+  border: 1px solid var(--color-muted-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 0.22s ease, transform 0.22s ease, border-color 0.22s ease;
+}
+
+.aarini-card-hover:hover {
+  box-shadow: 0 12px 28px rgba(85, 35, 25, 0.14), 0 3px 8px rgba(85, 35, 25, 0.05);
+  border-color: rgba(186, 128, 96, 0.36);
+  transform: translateY(-3px);
+}
+
+.aarini-banner-shadow {
+  box-shadow: 0 8px 26px rgba(85, 35, 25, 0.13), 0 2px 8px rgba(85, 35, 25, 0.06);
+}
+
+.aarini-btn-primary {
+  background: linear-gradient(180deg, #8B1136 0%, #800E30 55%, #650B26 100%);
+  color: #FFFFFF;
+  border-radius: var(--radius-btn);
+  transition: transform 0.18s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+  box-shadow: 0 3px 10px rgba(110, 15, 45, 0.2);
+}
+
+.aarini-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #800E30 0%, #650B26 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(110, 15, 45, 0.3);
+}
+
+.aarini-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.aarini-btn-outline {
+  background: #FFFFFF;
+  color: #800E30;
+  border: 1.5px solid #CCA8AD;
+  border-radius: var(--radius-btn);
+  box-shadow: 0 2px 6px rgba(85, 35, 25, 0.05);
+  transition: transform 0.18s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease;
+}
+
+.aarini-btn-outline:hover:not(:disabled) {
+  background: #FAEEE7;
+  border-color: #800E30;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(85, 35, 25, 0.11);
+}
+
+.aarini-btn-soft {
+  background: #FAEEE7;
+  color: #800E30;
+  border: 1px solid #EBD0C8;
+  border-radius: var(--radius-btn);
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.aarini-btn-soft:hover:not(:disabled) {
+  background: #F4DFD5;
+  border-color: #D9B0A4;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(85, 35, 25, 0.1);
+}
+
+.aarini-input {
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #DFD0C7;
+  border-radius: 7px;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.875rem;
+  color: #292020;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.aarini-input:focus {
+  outline: none;
+  border-color: #800E30;
+  box-shadow: 0 0 0 3px rgba(128, 14, 48, 0.12);
+}
+
+.aarini-skeleton {
+  background: linear-gradient(90deg, #F3EAE5 25%, #FAF4F0 50%, #F3EAE5 75%);
+  background-size: 200% 100%;
+  animation: aariniShimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes aariniShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes aariniMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.aarini-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: aariniMarquee 26s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aarini-marquee-track {
+    animation: none !important;
+    width: auto;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .aarini-marquee-track::-webkit-scrollbar {
+    display: none;
+  }
+  .aarini-marquee-duplicate {
+    display: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+  }
+}

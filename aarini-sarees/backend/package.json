@@ -1,0 +1,14 @@
+{
+  "name": "aarini-sarees-mysql-backend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "migration:run": "typeorm-ts-node-commonjs migration:run -d src/config/data-source.ts",
+    "migration:revert": "typeorm-ts-node-commonjs migration:revert -d src/config/data-source.ts"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.5",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^0.3.20"
+  }
+}

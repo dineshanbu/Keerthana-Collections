@@ -1,0 +1,611 @@
+-- ============================================================================
+-- AARINI SAREES — NORMALIZED MYSQL 8.0 PRODUCTION SCHEMA (48 TABLES)
+-- Engine: InnoDB | Charset: utf8mb4 | Collation: utf8mb4_unicode_ci
+-- ============================================================================
+
+CREATE DATABASE IF NOT EXISTS aarini_sarees CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE aarini_sarees;
+
+-- 1. Roles & Permissions (RBAC)
+CREATE TABLE roles (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(50) NOT NULL UNIQUE,
+  description VARCHAR(255) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE permissions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(80) NOT NULL UNIQUE,
+  description VARCHAR(255) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE users (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  email VARCHAR(191) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NULL,
+  full_name VARCHAR(150) NOT NULL,
+  phone VARCHAR(30) NULL,
+  date_of_birth VARCHAR(20) NULL,
+  gender VARCHAR(30) NULL,
+  avatar_url VARCHAR(500) NULL,
+  loyalty_tier VARCHAR(30) NOT NULL DEFAULT 'Bronze',
+  reward_points INT NOT NULL DEFAULT 0,
+  is_email_verified TINYINT(1) NOT NULL DEFAULT 0,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_users_phone (phone)
+) ENGINE=InnoDB;
+
+CREATE TABLE user_roles (
+  user_id BIGINT UNSIGNED NOT NULL,
+  role_id BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (user_id, role_id),
+  CONSTRAINT fk_ur_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ur_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE role_permissions (
+  role_id BIGINT UNSIGNED NOT NULL,
+  permission_id BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (role_id, permission_id),
+  CONSTRAINT fk_rp_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_rp_perm FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 2. Authentication Tokens & OTP
+CREATE TABLE refresh_tokens (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  revoked_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_rt_hash (token_hash),
+  CONSTRAINT fk_rt_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE otp_verifications (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  phone VARCHAR(30) NOT NULL,
+  otp_hash CHAR(64) NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  expires_at DATETIME NOT NULL,
+  verified_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_otp_phone (phone)
+) ENGINE=InnoDB;
+
+CREATE TABLE password_reset_tokens (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_prt_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE addresses (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  label VARCHAR(40) NOT NULL DEFAULT 'Home',
+  full_name VARCHAR(150) NOT NULL,
+  phone VARCHAR(30) NOT NULL,
+  address_line_1 VARCHAR(255) NOT NULL,
+  address_line_2 VARCHAR(255) NULL,
+  landmark VARCHAR(150) NULL,
+  city VARCHAR(100) NOT NULL,
+  state VARCHAR(100) NOT NULL,
+  pincode VARCHAR(20) NOT NULL,
+  country VARCHAR(80) NOT NULL DEFAULT 'India',
+  is_default TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_addr_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 3. Catalog: Categories, Collections, Products, Attributes & Inventory
+CREATE TABLE categories (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  parent_id BIGINT UNSIGNED NULL,
+  name VARCHAR(120) NOT NULL,
+  slug VARCHAR(150) NOT NULL UNIQUE,
+  description TEXT NULL,
+  image_url VARCHAR(500) NULL,
+  display_order INT NOT NULL DEFAULT 0,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_cat_parent FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE collections (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  slug VARCHAR(150) NOT NULL UNIQUE,
+  tagline VARCHAR(255) NULL,
+  description TEXT NULL,
+  image_url VARCHAR(500) NULL,
+  display_order INT NOT NULL DEFAULT 0,
+  is_featured TINYINT(1) NOT NULL DEFAULT 1,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE products (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  sku VARCHAR(64) NOT NULL UNIQUE,
+  name VARCHAR(255) NOT NULL,
+  slug VARCHAR(255) NOT NULL UNIQUE,
+  category_id BIGINT UNSIGNED NULL,
+  short_description TEXT NULL,
+  full_description LONGTEXT NULL,
+  fabric_type VARCHAR(100) NOT NULL,
+  color VARCHAR(80) NOT NULL,
+  color_hex VARCHAR(16) NOT NULL DEFAULT '#7A0E2E',
+  border_type VARCHAR(120) NOT NULL,
+  weave_type VARCHAR(120) NOT NULL,
+  occasion VARCHAR(80) NOT NULL,
+  saree_length VARCHAR(80) NOT NULL DEFAULT '5.5 meters (Standard)',
+  blouse_available TINYINT(1) NOT NULL DEFAULT 1,
+  blouse_length VARCHAR(40) NOT NULL DEFAULT '0.8 m',
+  style_notes TEXT NULL,
+  care_instructions TEXT NULL,
+  regular_price DECIMAL(12,2) NOT NULL,
+  selling_price DECIMAL(12,2) NOT NULL,
+  discount_percent INT NOT NULL DEFAULT 0,
+  tax_rate DECIMAL(5,2) NOT NULL DEFAULT 5.00,
+  status ENUM('draft','published','archived') NOT NULL DEFAULT 'published',
+  badge VARCHAR(50) NULL,
+  is_featured TINYINT(1) NOT NULL DEFAULT 0,
+  is_new_arrival TINYINT(1) NOT NULL DEFAULT 0,
+  is_bestseller TINYINT(1) NOT NULL DEFAULT 0,
+  seo_title VARCHAR(255) NULL,
+  seo_description VARCHAR(320) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_prod_status (status),
+  INDEX idx_prod_price (selling_price),
+  CONSTRAINT fk_prod_cat FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE product_collections (
+  product_id BIGINT UNSIGNED NOT NULL,
+  collection_id BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (product_id, collection_id),
+  CONSTRAINT fk_pc_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+  CONSTRAINT fk_pc_col FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE product_images (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  image_url VARCHAR(500) NOT NULL,
+  alt_text VARCHAR(255) NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  is_primary TINYINT(1) NOT NULL DEFAULT 0,
+  CONSTRAINT fk_pimg_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE product_variants (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  sku VARCHAR(80) NOT NULL UNIQUE,
+  saree_length VARCHAR(80) NOT NULL,
+  blouse_option VARCHAR(100) NOT NULL,
+  color_variant VARCHAR(80) NOT NULL,
+  price_delta DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  stock_quantity INT NOT NULL DEFAULT 0,
+  CONSTRAINT fk_pvar_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE product_attributes (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL UNIQUE
+) ENGINE=InnoDB;
+
+CREATE TABLE product_attribute_values (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  attribute_id BIGINT UNSIGNED NOT NULL,
+  value VARCHAR(150) NOT NULL,
+  CONSTRAINT fk_pav_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+  CONSTRAINT fk_pav_attr FOREIGN KEY (attribute_id) REFERENCES product_attributes(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory (
+  product_id BIGINT UNSIGNED PRIMARY KEY,
+  stock_quantity INT NOT NULL DEFAULT 0,
+  reserved_quantity INT NOT NULL DEFAULT 0,
+  low_stock_threshold INT NOT NULL DEFAULT 5,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_inv_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory_transactions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  change_quantity INT NOT NULL,
+  reason VARCHAR(80) NOT NULL,
+  reference_id VARCHAR(100) NULL,
+  created_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_invtx_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 4. Carts & Wishlists
+CREATE TABLE carts (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NULL,
+  session_token VARCHAR(120) NULL,
+  coupon_code VARCHAR(50) NULL,
+  gift_note VARCHAR(300) NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_cart_session (session_token),
+  CONSTRAINT fk_cart_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE cart_items (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  cart_id BIGINT UNSIGNED NOT NULL,
+  product_id BIGINT UNSIGNED NOT NULL,
+  variant_label VARCHAR(150) NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  saved_for_later TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ci_cart FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ci_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE wishlists (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_wl_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE wishlist_items (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  wishlist_id BIGINT UNSIGNED NOT NULL,
+  product_id BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_wl_prod (wishlist_id, product_id),
+  CONSTRAINT fk_wli_wl FOREIGN KEY (wishlist_id) REFERENCES wishlists(id) ON DELETE CASCADE,
+  CONSTRAINT fk_wli_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 5. Coupons, Orders, Payments, Shipments & Invoices
+CREATE TABLE coupons (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(50) NOT NULL UNIQUE,
+  description VARCHAR(255) NULL,
+  discount_type ENUM('percentage','fixed') NOT NULL DEFAULT 'percentage',
+  discount_value DECIMAL(10,2) NOT NULL,
+  min_order_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  max_discount_amount DECIMAL(12,2) NULL,
+  usage_limit INT NULL,
+  used_count INT NOT NULL DEFAULT 0,
+  starts_at DATETIME NULL,
+  expires_at DATETIME NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE orders (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_number VARCHAR(40) NOT NULL UNIQUE,
+  user_id BIGINT UNSIGNED NULL,
+  guest_email VARCHAR(191) NULL,
+  guest_phone VARCHAR(30) NULL,
+  customer_name VARCHAR(150) NOT NULL,
+  order_status VARCHAR(50) NOT NULL DEFAULT 'Order Placed',
+  payment_status VARCHAR(40) NOT NULL DEFAULT 'Pending',
+  fulfillment_status VARCHAR(50) NOT NULL DEFAULT 'Pending',
+  refund_status VARCHAR(40) NOT NULL DEFAULT 'None',
+  payment_method VARCHAR(80) NOT NULL,
+  delivery_method VARCHAR(80) NOT NULL DEFAULT 'Standard Delivery',
+  subtotal DECIMAL(12,2) NOT NULL,
+  discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  shipping_fee DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  tax_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  total_amount DECIMAL(12,2) NOT NULL,
+  coupon_code VARCHAR(50) NULL,
+  gift_note VARCHAR(300) NULL,
+  order_note TEXT NULL,
+  document_url VARCHAR(500) NULL,
+  document_name VARCHAR(200) NULL,
+  estimated_delivery VARCHAR(80) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_orders_status (order_status),
+  INDEX idx_orders_created (created_at),
+  CONSTRAINT fk_ord_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE coupon_usage (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  coupon_id BIGINT UNSIGNED NOT NULL,
+  order_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NULL,
+  used_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_cu_coupon FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cu_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE order_items (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL,
+  product_id BIGINT UNSIGNED NULL,
+  sku_snapshot VARCHAR(64) NOT NULL,
+  product_name_snapshot VARCHAR(255) NOT NULL,
+  image_snapshot VARCHAR(500) NULL,
+  fabric_snapshot VARCHAR(100) NULL,
+  color_snapshot VARCHAR(80) NULL,
+  variant_snapshot VARCHAR(150) NULL,
+  unit_price_snapshot DECIMAL(12,2) NOT NULL,
+  tax_rate_snapshot DECIMAL(5,2) NOT NULL DEFAULT 5.00,
+  quantity INT NOT NULL,
+  line_total DECIMAL(12,2) NOT NULL,
+  CONSTRAINT fk_oi_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+  CONSTRAINT fk_oi_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE order_addresses (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL,
+  address_type ENUM('shipping','billing') NOT NULL,
+  full_name VARCHAR(150) NOT NULL,
+  phone VARCHAR(30) NOT NULL,
+  address_line_1 VARCHAR(255) NOT NULL,
+  address_line_2 VARCHAR(255) NULL,
+  city VARCHAR(100) NOT NULL,
+  state VARCHAR(100) NOT NULL,
+  pincode VARCHAR(20) NOT NULL,
+  country VARCHAR(80) NOT NULL DEFAULT 'India',
+  CONSTRAINT fk_oa_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE order_status_history (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL,
+  status VARCHAR(50) NOT NULL,
+  note VARCHAR(300) NULL,
+  location VARCHAR(150) NULL,
+  changed_by VARCHAR(120) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_osh_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE payments (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL,
+  gateway VARCHAR(40) NOT NULL DEFAULT 'razorpay',
+  gateway_order_id VARCHAR(120) NULL,
+  gateway_payment_id VARCHAR(120) NULL,
+  gateway_signature VARCHAR(255) NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+  method VARCHAR(80) NOT NULL,
+  status VARCHAR(40) NOT NULL DEFAULT 'Created',
+  is_test_mode TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_pay_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE payment_transactions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  payment_id BIGINT UNSIGNED NOT NULL,
+  gateway_txn_id VARCHAR(120) NULL,
+  status VARCHAR(40) NOT NULL,
+  raw_response JSON NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ptx_pay FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE payment_webhook_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  event_id VARCHAR(120) NOT NULL UNIQUE,
+  event_type VARCHAR(80) NOT NULL,
+  payload JSON NOT NULL,
+  processed_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE shipments (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL,
+  carrier VARCHAR(120) NOT NULL DEFAULT 'Aarini Express Logistics',
+  tracking_number VARCHAR(120) NOT NULL,
+  tracking_url VARCHAR(500) NULL,
+  current_location VARCHAR(180) NOT NULL DEFAULT 'Bengaluru Warehouse, Karnataka',
+  status VARCHAR(50) NOT NULL DEFAULT 'Processing',
+  shipped_at DATETIME NULL,
+  delivered_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ship_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE shipment_tracking (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  shipment_id BIGINT UNSIGNED NOT NULL,
+  checkpoint_status VARCHAR(80) NOT NULL,
+  location VARCHAR(180) NOT NULL,
+  remarks VARCHAR(300) NULL,
+  recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_st_ship FOREIGN KEY (shipment_id) REFERENCES shipments(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE invoices (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  invoice_number VARCHAR(60) NOT NULL UNIQUE,
+  gstin VARCHAR(30) NOT NULL DEFAULT '29AAACA1234B1Z5',
+  subtotal DECIMAL(12,2) NOT NULL,
+  tax_amount DECIMAL(12,2) NOT NULL,
+  total_amount DECIMAL(12,2) NOT NULL,
+  issued_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_inv_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 6. Reviews, CMS, Notifications, Support, Returns & Audit
+CREATE TABLE reviews (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NULL,
+  author_name VARCHAR(150) NOT NULL,
+  rating TINYINT NOT NULL,
+  title VARCHAR(180) NULL,
+  comment TEXT NOT NULL,
+  is_verified_purchase TINYINT(1) NOT NULL DEFAULT 0,
+  is_approved TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rev_prod FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE banners (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  subtitle VARCHAR(255) NULL,
+  eyebrow VARCHAR(120) NULL,
+  cta_label VARCHAR(80) NOT NULL DEFAULT 'Explore Collection',
+  cta_link VARCHAR(255) NOT NULL DEFAULT '/sarees',
+  placement VARCHAR(40) NOT NULL DEFAULT 'hero',
+  image_url VARCHAR(500) NULL,
+  dimensions_label VARCHAR(40) NOT NULL DEFAULT '1200 x 600',
+  status VARCHAR(30) NOT NULL DEFAULT 'Live',
+  sort_order INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE testimonials (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  customer_name VARCHAR(150) NOT NULL,
+  city VARCHAR(80) NULL,
+  quote TEXT NOT NULL,
+  rating TINYINT NOT NULL DEFAULT 5,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE content_pages (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  slug VARCHAR(120) NOT NULL UNIQUE,
+  title VARCHAR(200) NOT NULL,
+  content LONGTEXT NOT NULL,
+  seo_title VARCHAR(255) NULL,
+  seo_description VARCHAR(320) NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE notifications (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NULL,
+  audience VARCHAR(30) NOT NULL DEFAULT 'customer',
+  event_type VARCHAR(60) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  message TEXT NOT NULL,
+  channel VARCHAR(30) NOT NULL DEFAULT 'in_app',
+  delivery_status VARCHAR(30) NOT NULL DEFAULT 'delivered',
+  is_read TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE notification_templates (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  event_key VARCHAR(80) NOT NULL UNIQUE,
+  name VARCHAR(120) NOT NULL,
+  subject VARCHAR(255) NOT NULL,
+  body_template TEXT NOT NULL,
+  channels JSON NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE notification_deliveries (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  notification_id BIGINT UNSIGNED NOT NULL,
+  channel VARCHAR(30) NOT NULL,
+  recipient VARCHAR(191) NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'sent',
+  sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_nd_notif FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE notification_preferences (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  order_updates TINYINT(1) NOT NULL DEFAULT 1,
+  new_collections TINYINT(1) NOT NULL DEFAULT 1,
+  exclusive_offers TINYINT(1) NOT NULL DEFAULT 1,
+  wishlist_alerts TINYINT(1) NOT NULL DEFAULT 1,
+  newsletters TINYINT(1) NOT NULL DEFAULT 0,
+  preferred_channel VARCHAR(50) NOT NULL DEFAULT 'Email & SMS',
+  CONSTRAINT fk_np_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE support_tickets (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NULL,
+  customer_name VARCHAR(150) NOT NULL,
+  customer_email VARCHAR(191) NOT NULL,
+  customer_phone VARCHAR(30) NULL,
+  order_number VARCHAR(40) NULL,
+  subject VARCHAR(200) NOT NULL,
+  message TEXT NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'Open',
+  admin_reply TEXT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE support_messages (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ticket_id BIGINT UNSIGNED NOT NULL,
+  sender_role ENUM('customer','admin') NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_sm_ticket FOREIGN KEY (ticket_id) REFERENCES support_tickets(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE return_requests (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NULL,
+  request_type VARCHAR(30) NOT NULL DEFAULT 'Return',
+  reason VARCHAR(200) NOT NULL,
+  details TEXT NULL,
+  status VARCHAR(50) NOT NULL DEFAULT 'Return Requested',
+  refund_amount DECIMAL(12,2) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rr_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE refunds (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  return_request_id BIGINT UNSIGNED NOT NULL,
+  payment_id BIGINT UNSIGNED NULL,
+  gateway_refund_id VARCHAR(120) NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  status VARCHAR(40) NOT NULL DEFAULT 'Initiated',
+  processed_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ref_rr FOREIGN KEY (return_request_id) REFERENCES return_requests(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE site_settings (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  setting_key VARCHAR(80) NOT NULL UNIQUE,
+  setting_value JSON NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE admin_audit_logs (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  admin_email VARCHAR(191) NOT NULL,
+  action VARCHAR(100) NOT NULL,
+  entity_type VARCHAR(80) NOT NULL,
+  entity_id VARCHAR(120) NULL,
+  details JSON NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
