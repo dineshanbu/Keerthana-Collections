@@ -10,18 +10,43 @@ import fs from 'node:fs';
 
 const { Pool } = pg;
 
-export const pool = new Pool({
-  host: process.env.SQL_HOST || '127.0.0.1',
-  port: Number(process.env.SQL_PORT || 5432),
-  user: process.env.SQL_USER || 'postgres',
-  password: process.env.SQL_PASSWORD || '',
-  database: process.env.SQL_DB_NAME || 'postgres',
-  max: 15,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+export const isLocalDatabase = process.env.DATABASE_MODE === 'local';
+
+function buildPgPoolConfig(connectionString?: string): pg.PoolConfig {
+  const base: pg.PoolConfig = {
+    max: 15,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 15000,
+  };
+  if (connectionString) {
+    const hasSslMode = connectionString.includes('sslmode=');
+    const needsSsl = !hasSslMode && connectionString.includes('neon.tech');
+    return {
+      ...base,
+      connectionString,
+      ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    };
+  }
+  return {
+    ...base,
+    host: process.env.SQL_HOST || '127.0.0.1',
+    port: Number(process.env.SQL_PORT || 5432),
+    user: process.env.SQL_USER || 'postgres',
+    password: process.env.SQL_PASSWORD || '',
+    database: process.env.SQL_DB_NAME || 'postgres',
+  };
+}
+
+const runtimeConnUrl = !isLocalDatabase ? process.env.DATABASE_URL : undefined;
+const migrationConnUrl = !isLocalDatabase
+  ? process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL
+  : undefined;
+
+export const pool = new Pool(buildPgPoolConfig(runtimeConnUrl));
+pool.on('error', (err) => {
+  console.error('Unexpected Postgres pool error:', err?.message || err);
 });
 
-export const isLocalDatabase = process.env.DATABASE_MODE === 'local';
 const localDataPath = path.resolve(process.env.LOCAL_DB_PATH || '.local-data/postgres');
 if (isLocalDatabase) fs.mkdirSync(localDataPath, { recursive: true });
 const localClient = isLocalDatabase
@@ -34,6 +59,14 @@ export async function initializeDatabase() {
   const migrationsFolder = path.resolve('drizzle');
   if (localDb) {
     await migrate(localDb, { migrationsFolder });
+  } else if (migrationConnUrl) {
+    const migrationPool = new Pool({ ...buildPgPoolConfig(migrationConnUrl), max: 2 });
+    try {
+      const migrationDb = drizzle(migrationPool, { schema });
+      await migratePg(migrationDb, { migrationsFolder });
+    } finally {
+      await migrationPool.end();
+    }
   } else {
     await migratePg(db as any, { migrationsFolder });
   }

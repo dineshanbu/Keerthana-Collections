@@ -10,3 +10,4 @@ coverage/
 uploads/
 .runtime/
 *.zip
+.neon
