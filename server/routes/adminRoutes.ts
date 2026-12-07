@@ -1350,6 +1350,9 @@ router.post('/coupons', async (req: AuthRequest, res) => {
         discountValue: Number(b.discountValue || 10).toFixed(2),
         minOrderAmount: Number(b.minOrderAmount || 0).toFixed(2),
         maxDiscountAmount: b.maxDiscountAmount ? Number(b.maxDiscountAmount).toFixed(2) : null,
+        usageLimit: b.usageLimit != null && Number(b.usageLimit) > 0 ? Number(b.usageLimit) : null,
+        startsAt: b.startsAt ? new Date(b.startsAt) : null,
+        expiresAt: b.expiresAt ? new Date(b.expiresAt) : null,
         isActive: b.isActive !== false,
       })
       .returning();

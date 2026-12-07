@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Camera,
   CheckCircle2,
   Edit3,
   MessageSquarePlus,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import { formatTemplate } from '../../i18n/translations';
 import type { ProductRatingSummary, ProductReview } from '../../types';
 
 function getInitials(name: string): string {
@@ -30,7 +32,7 @@ export const ProductReviewsSection: React.FC<{
   initialSummary?: ProductRatingSummary;
   onReviewStatsUpdated?: (summary: ProductRatingSummary) => void;
 }> = ({ productId, productSlug, initialSummary, onReviewStatsUpdated }) => {
-  const { user, showToast, setMobileSheetOpen } = useApp();
+  const { user, showToast, setMobileSheetOpen, t } = useApp();
 
   const [reviews, setReviews] = useState<ProductReview[]>([]);
   const [summary, setSummary] = useState<ProductRatingSummary>(
@@ -62,9 +64,13 @@ export const ProductReviewsSection: React.FC<{
   const [revRating, setRevRating] = useState(5);
   const [revTitle, setRevTitle] = useState('');
   const [revComment, setRevComment] = useState('');
+  const [revImages, setRevImages] = useState<string[]>([]);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [lightboxImg, setLightboxImg] = useState<string | null>(null);
   const [editingReviewId, setEditingReviewId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Mobile modal sheets
   const [mobileAllReviewsOpen, setMobileAllReviewsOpen] = useState(false);
@@ -164,6 +170,7 @@ export const ProductReviewsSection: React.FC<{
           rating: revRating,
           title: revTitle.trim(),
           comment: revComment.trim(),
+          imageUrls: revImages,
         });
         showToast(data?.message || 'Review updated and queued for approval.', 'success');
       } else {
@@ -171,6 +178,7 @@ export const ProductReviewsSection: React.FC<{
           rating: revRating,
           title: revTitle.trim(),
           comment: revComment.trim(),
+          imageUrls: revImages,
         });
         showToast(
           data?.message || 'Review submitted. It will appear after admin approval.',
@@ -180,6 +188,7 @@ export const ProductReviewsSection: React.FC<{
       setEditingReviewId(null);
       setRevTitle('');
       setRevComment('');
+      setRevImages([]);
       setRevRating(5);
       setMobileWriteOpen(false);
       await fetchReviews(1, false);
@@ -192,11 +201,35 @@ export const ProductReviewsSection: React.FC<{
     }
   };
 
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (revImages.length >= 3) {
+      showToast('Up to 3 photos allowed per review.', 'info');
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post(`/products/${productId}/reviews/upload`, fd);
+      if (data?.success && data.imageUrl) {
+        setRevImages((prev) => [...prev.slice(0, 2), data.imageUrl]);
+      }
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Could not upload photo.', 'error');
+    } finally {
+      setUploadingPhoto(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
   const startEditReview = (r: ProductReview) => {
     setEditingReviewId(r.id);
     setRevRating(r.rating);
     setRevTitle(r.title || '');
     setRevComment(r.comment);
+    setRevImages(Array.isArray(r.imageUrls) ? r.imageUrls : []);
     setFormError('');
     setMobileWriteOpen(true);
   };
@@ -222,7 +255,7 @@ export const ProductReviewsSection: React.FC<{
               </span>
               {r.isVerifiedPurchase && (
                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#EEF9F1] border border-[#B6DFC2] text-[10px] font-semibold text-[#1F6E3D]">
-                  <ShieldCheck className="w-3 h-3" /> Verified Buyer
+                  <ShieldCheck className="w-3 h-3" /> {t.reviews.verifiedPurchase}
                 </span>
               )}
             </div>
@@ -249,6 +282,21 @@ export const ProductReviewsSection: React.FC<{
 
       {r.title && <h5 className="text-xs sm:text-[13px] font-bold text-[#800E30] leading-snug">{r.title}</h5>}
       <p className="text-xs text-[#4B3138] leading-relaxed break-words">{r.comment}</p>
+      {Array.isArray(r.imageUrls) && r.imageUrls.length > 0 && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {r.imageUrls.map((url, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setLightboxImg(url)}
+              aria-label={`View review photo ${idx + 1}`}
+              className="w-16 h-16 rounded-lg overflow-hidden border border-[#E5D1BA] bg-white shrink-0 hover:border-[#800E30]"
+            >
+              <img src={url} alt={`Customer photo ${idx + 1}`} className="w-full h-full object-cover" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
     </article>
   );
 
@@ -257,7 +305,7 @@ export const ProductReviewsSection: React.FC<{
       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#EFE6DF]">
         <div>
           <h4 className="text-[16px] font-semibold text-[#292020]">
-            {editingReviewId ? 'Edit Your Review' : 'Write a Review'}
+            {editingReviewId ? t.reviews.editReview : t.reviews.writeReview}
           </h4>
           {user && (
             <div
@@ -279,11 +327,12 @@ export const ProductReviewsSection: React.FC<{
               setEditingReviewId(null);
               setRevTitle('');
               setRevComment('');
+              setRevImages([]);
               setRevRating(5);
             }}
             className="text-[11px] font-semibold text-[#800E30] hover:underline"
           >
-            Cancel Edit
+            {t.reviews.cancelEdit}
           </button>
         )}
       </div>
@@ -291,13 +340,13 @@ export const ProductReviewsSection: React.FC<{
       {!user ? (
         <div className="rounded-xl bg-[#FDF4EF] border border-[#E5D1BA] p-4 space-y-2.5 text-xs text-[#5B4048]">
           <p className="leading-relaxed">
-            Sign in to share your feedback on drape quality, silk lustre, and delivery experience.
+            {t.reviews.signInPrompt}
           </p>
           <Link
             to={`/login?redirect=/product/${productSlug}`}
             className="aarini-btn-primary inline-flex px-4 py-2 text-xs font-semibold"
           >
-            Sign In to Review
+            {t.reviews.signInToReview}
           </Link>
         </div>
       ) : limitReached ? (
@@ -307,16 +356,16 @@ export const ProductReviewsSection: React.FC<{
         >
           <div className="font-bold flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>You have reached the 3-review limit for this saree</span>
+            <span>{t.reviews.limitReachedTitle}</span>
           </div>
           <p className="text-[#5B4048] leading-relaxed">
-            Customers may submit up to 3 reviews per product. You can review or edit your existing submissions below.
+            {t.reviews.limitReachedDesc}
           </p>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <span className="block font-semibold text-[#5B4048] mb-1">Your Rating</span>
+            <span className="block font-semibold text-[#5B4048] mb-1">{t.reviews.yourRating}</span>
             <div className="flex items-center gap-1.5">
               {[1, 2, 3, 4, 5].map((n) => (
                 <button
@@ -336,18 +385,18 @@ export const ProductReviewsSection: React.FC<{
           </div>
 
           <div>
-            <label className="block font-semibold text-[#5B4048] mb-1">Headline (Optional)</label>
+            <label className="block font-semibold text-[#5B4048] mb-1">{t.reviews.headlineOptional}</label>
             <input
               maxLength={150}
               value={revTitle}
               onChange={(e) => setRevTitle(e.target.value)}
-              placeholder="e.g. Exquisite zari pallu & effortless drape"
-              className="aarini-input text-xs"
+              placeholder={t.reviews.headlinePlaceholder}
+              className="aarini-input text-[16px] sm:text-xs"
             />
           </div>
 
           <div>
-            <label className="block font-semibold text-[#5B4048] mb-1">Review Description *</label>
+            <label className="block font-semibold text-[#5B4048] mb-1">{t.reviews.descriptionRequired}</label>
             <textarea
               required
               minLength={5}
@@ -355,9 +404,46 @@ export const ProductReviewsSection: React.FC<{
               rows={3}
               value={revComment}
               onChange={(e) => setRevComment(e.target.value)}
-              placeholder="Share details on fabric texture, color accuracy, weave finish, and packaging..."
-              className="aarini-input text-xs"
+              placeholder={t.reviews.descriptionPlaceholder}
+              className="aarini-input text-[16px] sm:text-xs"
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block font-semibold text-[#5B4048]">{t.reviews.addPhotosOptional}</span>
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={handlePhotoSelect}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              {revImages.map((url, idx) => (
+                <div key={idx} className="relative w-14 h-14 rounded-lg overflow-hidden border border-[#E5D1BA]">
+                  <img src={url} alt="" className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setRevImages((prev) => prev.filter((_, i) => i !== idx))}
+                    aria-label="Remove photo"
+                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+              {revImages.length < 3 && (
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="h-14 px-3 rounded-lg border border-dashed border-[#CBB6AD] bg-[#FCF7F2] text-[#800E30] font-semibold inline-flex items-center gap-1.5 hover:bg-[#FAEEE7]"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{uploadingPhoto ? t.reviews.uploadingPhoto : t.reviews.uploadPhoto}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {formError && (
@@ -371,7 +457,7 @@ export const ProductReviewsSection: React.FC<{
             disabled={submitting}
             className="aarini-btn-primary w-full py-2.5 text-xs font-semibold disabled:opacity-50"
           >
-            {submitting ? 'Submitting…' : editingReviewId ? 'Update Review' : 'Submit Review'}
+            {submitting ? t.reviews.submitting : editingReviewId ? t.reviews.updateReview : t.reviews.submitReview}
           </button>
         </form>
       )}
@@ -448,7 +534,7 @@ export const ProductReviewsSection: React.FC<{
                 ))}
               </div>
               <div className="text-xs text-[#6B535A] font-medium">
-                {summary.totalApproved} approved review{summary.totalApproved === 1 ? '' : 's'}
+                {formatTemplate(t.reviews.approvedCount, { count: summary.totalApproved })}
               </div>
             </div>
 
@@ -492,7 +578,7 @@ export const ProductReviewsSection: React.FC<{
                     : 'bg-[#FFFBF6] text-[#4B3138] border border-[#E5D1BA] hover:bg-[#FAEEE7]'
                 }`}
               >
-                All ({summary.totalApproved})
+                {t.reviews.all} ({summary.totalApproved})
               </button>
               {ratingFilter > 0 && (
                 <span className="text-xs text-[#800E30] font-semibold">
@@ -508,9 +594,9 @@ export const ProductReviewsSection: React.FC<{
                 onChange={(e) => setSort(e.target.value as any)}
                 className="aarini-input py-1.5 px-3 text-xs w-auto bg-[#FFFBF6]"
               >
-                <option value="recent">Most Recent</option>
-                <option value="highest">Highest Rating</option>
-                <option value="lowest">Lowest Rating</option>
+                <option value="recent">{t.reviews.mostRecent}</option>
+                <option value="highest">{t.reviews.highestRating}</option>
+                <option value="lowest">{t.reviews.lowestRating}</option>
               </select>
             </div>
           </div>
@@ -536,8 +622,8 @@ export const ProductReviewsSection: React.FC<{
             <div className="rounded-xl bg-[#FCF7F2] border border-[#EAE0D8] p-5 text-center space-y-2 text-[13px] text-[#6B535A]">
               <p>
                 {ratingFilter > 0
-                  ? `No approved ${ratingFilter}-star reviews for this saree yet.`
-                  : 'No reviews yet. Be the first to share your experience.'}
+                  ? formatTemplate(t.reviews.emptyStarFilter, { star: ratingFilter })
+                  : t.reviews.emptyState}
               </p>
             </div>
           ) : (
@@ -557,17 +643,19 @@ export const ProductReviewsSection: React.FC<{
                     onClick={() => void fetchReviews(page + 1, true)}
                     className="aarini-btn-outline px-4 py-2 text-xs font-semibold"
                   >
-                    {loadingMore ? 'Loading…' : 'Load More Reviews'}
+                    {loadingMore ? t.common.loading : t.reviews.loadMoreReviews}
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setMobileAllReviewsOpen(true)}
-                  className="lg:hidden text-xs font-semibold text-[#800E30] underline ml-auto"
-                >
-                  View All Reviews
-                </button>
+                {summary.totalApproved > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileAllReviewsOpen(true)}
+                    className="lg:hidden text-xs font-semibold text-[#800E30] underline ml-auto"
+                  >
+                    {t.reviews.viewAllReviews}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -580,7 +668,7 @@ export const ProductReviewsSection: React.FC<{
               className="aarini-btn-primary w-full py-3 text-xs font-semibold inline-flex items-center justify-center gap-2"
             >
               <MessageSquarePlus className="w-4 h-4" />
-              <span>{limitReached ? 'View Your Submitted Reviews (3/3)' : 'Write a Review'}</span>
+              <span>{limitReached ? `${t.reviews.yourSubmissions} (3/3)` : t.reviews.writeReview}</span>
             </button>
           </div>
         </div>
@@ -675,6 +763,28 @@ export const ProductReviewsSection: React.FC<{
           </div>
         )}
       </AnimatePresence>
+      {/* Full-Screen Review Photo Lightbox */}
+      {lightboxImg && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setLightboxImg(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImg(null)}
+            aria-label={t.common.close}
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxImg}
+            alt="Customer review"
+            className="max-w-full max-h-[85vh] object-contain rounded-lg"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 };

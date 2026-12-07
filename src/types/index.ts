@@ -66,6 +66,16 @@ export interface ProductVariant {
   stockQuantity: number;
 }
 
+export interface AvailableOffer {
+  code: string;
+  description?: string | null;
+  discountType: 'percentage' | 'fixed' | string;
+  discountValue: number;
+  minOrderAmount: number;
+  maxDiscountAmount?: number | null;
+  expiresAt?: string | null;
+}
+
 export interface ProductReview {
   id: number;
   productId: number;
@@ -74,6 +84,7 @@ export interface ProductReview {
   rating: number;
   title?: string | null;
   comment: string;
+  imageUrls?: string[];
   isVerifiedPurchase: boolean;
   isApproved?: boolean;
   moderationStatus?: string;
@@ -130,6 +141,7 @@ export interface Product {
   totalApprovedReviews?: number;
   totalPurchasingCustomers?: number;
   ratingSummary?: ProductRatingSummary;
+  availableOffers?: AvailableOffer[];
   attributes?: { groupId: number; groupName: string; groupSlug: string; valueId?: number | null; valueText: string }[];
 }
 

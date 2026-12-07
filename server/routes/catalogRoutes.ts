@@ -9,6 +9,7 @@ import {
   categories,
   categoryAttributes,
   contentPages,
+  coupons,
   productAttributes,
   productImages,
   products,
@@ -35,6 +36,26 @@ import { computeFairProductRating, getProductStatsMap } from '../utils/productSt
 import { getRazorpayConfig } from '../services/razorpayService.ts';
 import { notifyAdmin, notifyCustomer } from '../services/notificationService.ts';
 import { queueTemplateEmail } from '../services/emailService.ts';
+import { mediaUpload, saveMedia } from '../services/mediaService.ts';
+
+function sanitizeReviewImageUrls(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((u) => String(u || '').trim())
+    .filter((u) => (/^\/uploads\/[a-z0-9_.-]+$/i.test(u) || /^https?:\/\//i.test(u)) && !u.includes('..'))
+    .slice(0, 3);
+}
+
+function isCouponCurrentlyEligible(
+  cp: typeof coupons.$inferSelect | undefined,
+  now = new Date()
+): cp is typeof coupons.$inferSelect {
+  if (!cp || !cp.isActive) return false;
+  if (cp.startsAt && new Date(cp.startsAt) > now) return false;
+  if (cp.expiresAt && new Date(cp.expiresAt) < now) return false;
+  if (cp.usageLimit !== null && cp.usageLimit !== undefined && cp.usedCount >= cp.usageLimit) return false;
+  return true;
+}
 
 const router = Router();
 
@@ -480,7 +501,7 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
       return res.status(404).json({ success: false, error: 'Saree not found.' });
     }
 
-    const [imgs, vars, revs, cat, allRelated, prodAttrRows, attrGrpRows] = await Promise.all([
+    const [imgs, vars, revs, cat, activeCoupons, prodAttrRows, attrGrpRows] = await Promise.all([
       db
         .select()
         .from(productImages)
@@ -495,10 +516,23 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
       product.categoryId
         ? db.select().from(categories).where(eq(categories.id, product.categoryId)).limit(1)
         : Promise.resolve([]),
-      db.select().from(products).where(eq(products.status, 'published')).limit(10),
+      db.select().from(coupons).where(eq(coupons.isActive, true)).orderBy(asc(coupons.minOrderAmount)),
       db.select().from(productAttributes).where(eq(productAttributes.productId, product.id)),
       db.select().from(attributeGroups),
     ]);
+
+    const now = new Date();
+    const availableOffers = activeCoupons
+      .filter((c) => isCouponCurrentlyEligible(c, now))
+      .map((c) => ({
+        code: c.code,
+        description: c.description,
+        discountType: c.discountType,
+        discountValue: Number(c.discountValue),
+        minOrderAmount: Number(c.minOrderAmount),
+        maxDiscountAmount: c.maxDiscountAmount != null ? Number(c.maxDiscountAmount) : null,
+        expiresAt: c.expiresAt ? new Date(c.expiresAt).toISOString() : null,
+      }));
 
     const approvedReviews = revs.filter((r) => r.isApproved);
     const fair = computeFairProductRating(approvedReviews);
@@ -535,6 +569,7 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
         let score = 0;
         if (product.categoryId && p.categoryId === product.categoryId) score += 4;
         if (product.fabricType && p.fabricType.toLowerCase() === product.fabricType.toLowerCase()) score += 3;
+        if (product.color && p.color.toLowerCase() === product.color.toLowerCase()) score += 2;
         if (product.occasion && p.occasion.toLowerCase() === product.occasion.toLowerCase()) score += 2;
         if (product.weaveType && p.weaveType.toLowerCase() === product.weaveType.toLowerCase()) score += 1;
         if (p.stockQuantity > 0) score += 5;
@@ -542,8 +577,9 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
       })
       .sort((a, b) => b.score - a.score);
 
-    const relatedCandidates = scored.slice(0, 4).map((x) => x.p);
-    const hasMoreRelated = scored.length > 4;
+    const relatedLimit = Math.min(12, Math.max(4, Number(req.query.relatedLimit) || 4));
+    const relatedCandidates = scored.slice(0, relatedLimit).map((x) => x.p);
+    const hasMoreRelated = scored.length > relatedLimit;
     const relIds = relatedCandidates.map((r) => r.id);
     const [relImgs, relVars, detailStatsMap] = await Promise.all([
       relIds.length > 0
@@ -589,6 +625,7 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
         totalApprovedReviews: fair.totalApproved,
         totalPurchasingCustomers: selfStats?.totalPurchasingCustomers ?? 0,
         ratingSummary: fair,
+        availableOffers,
       },
       related: relatedCandidates.map((r) => {
         const rs = detailStatsMap.get(r.id);
@@ -683,6 +720,23 @@ router.get('/products/:slug/reviews', optionalAuth, async (req: AuthRequest, res
   }
 });
 
+// POST /api/v1/products/:id/reviews/upload - Customer review photo upload (images only)
+router.post('/products/:id/reviews/upload', requireAuth, (req: AuthRequest, res) => {
+  mediaUpload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ success: false, error: err?.message || 'Upload one image (max 10 MB).' });
+    try {
+      if (!req.file) return res.status(400).json({ success: false, error: 'Choose an image file.' });
+      const saved = saveMedia(req.file);
+      if (saved.mediaType !== 'image') {
+        return res.status(400).json({ success: false, error: 'Only photo uploads (JPG, PNG, WebP) are supported for reviews.' });
+      }
+      return res.status(201).json({ success: true, imageUrl: saved.imageUrl });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || 'Image upload failed.' });
+    }
+  });
+});
+
 // POST /api/v1/products/:id/reviews - Transactional atomic max 3 reviews per customer per product
 router.post('/products/:id/reviews', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -690,6 +744,7 @@ router.post('/products/:id/reviews', requireAuth, async (req: AuthRequest, res) 
     const rating = Number(req.body?.rating);
     const title = String(req.body?.title || '').trim();
     const comment = String(req.body?.comment || '').trim();
+    const imageUrls = sanitizeReviewImageUrls(req.body?.imageUrls);
 
     if (!Number.isInteger(productId) || productId <= 0) {
       return res.status(400).json({ success: false, error: 'Invalid product identifier.' });
@@ -751,6 +806,7 @@ router.post('/products/:id/reviews', requireAuth, async (req: AuthRequest, res) 
           rating,
           title: title || null,
           comment,
+          imageUrls,
           isVerifiedPurchase: purchases.length > 0,
           isApproved: false,
           moderationStatus: 'pending',
@@ -834,6 +890,7 @@ router.put('/products/:id/reviews/:reviewId', requireAuth, async (req: AuthReque
     const rating = Number(req.body?.rating);
     const title = String(req.body?.title || '').trim();
     const comment = String(req.body?.comment || '').trim();
+    const imageUrls = req.body?.imageUrls !== undefined ? sanitizeReviewImageUrls(req.body.imageUrls) : undefined;
 
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       return res.status(400).json({ success: false, error: 'Rating must be an integer between 1 and 5.' });
@@ -857,6 +914,7 @@ router.put('/products/:id/reviews/:reviewId', requireAuth, async (req: AuthReque
         rating,
         title: title || null,
         comment,
+        ...(imageUrls !== undefined ? { imageUrls } : {}),
         isEdited: true,
         isApproved: false,
         moderationStatus: 'pending',

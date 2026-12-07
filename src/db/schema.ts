@@ -366,6 +366,7 @@ export const reviews = pgTable(
     rating: integer('rating').notNull(),
     title: text('title'),
     comment: text('comment').notNull(),
+    imageUrls: jsonb('image_urls').$type<string[]>().default([]).notNull(),
     isVerifiedPurchase: boolean('is_verified_purchase').notNull().default(false),
     isApproved: boolean('is_approved').notNull().default(false),
     moderationStatus: text('moderation_status').notNull().default('pending'),

@@ -3,6 +3,7 @@ import { io, type Socket } from 'socket.io-client';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider, isFirebaseConfigured } from '../lib/firebase';
 import { api, getMemoryAccessToken, setMemoryAccessToken } from '../services/api';
+import { TRANSLATIONS, type AppLanguage } from '../i18n/translations';
 import type {
   AppNotification,
   Banner,
@@ -53,6 +54,9 @@ interface AppContextValue {
   dismissPopup: (campaignId: number, dontShowAgain?: boolean) => Promise<void>;
   soundMuted: boolean;
   toggleSoundMuted: () => void;
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => void;
+  t: (typeof TRANSLATIONS)['en'] | (typeof TRANSLATIONS)['ta'];
   mobileSheetOpen: boolean;
   setMobileSheetOpen: (open: boolean) => void;
   toasts: ToastItem[];
@@ -201,6 +205,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return [];
     }
   });
+  const [language, setLanguageState] = useState<AppLanguage>(() => {
+    try {
+      const saved = window.localStorage.getItem('kc_language');
+      return saved === 'ta' ? 'ta' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const setLanguage = useCallback((lang: AppLanguage) => {
+    setLanguageState(lang);
+    try {
+      window.localStorage.setItem('kc_language', lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const socketRef = useRef<Socket | null>(null);
   const lastToastKeyRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
@@ -778,6 +798,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dismissPopup,
         soundMuted,
         toggleSoundMuted: () => setSoundMuted((m) => !m),
+        language,
+        setLanguage,
+        t: TRANSLATIONS[language],
         mobileSheetOpen,
         setMobileSheetOpen,
         toasts,

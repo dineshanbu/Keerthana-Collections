@@ -240,7 +240,13 @@ async function buildSummaryFromLineItems(
       .from(coupons)
       .where(and(eq(coupons.code, opts.couponCode.toUpperCase()), eq(coupons.isActive, true)))
       .limit(1);
-    if (cp && subtotalPaise >= toPaise(cp.minOrderAmount)) {
+    const now = new Date();
+    const couponValid =
+      cp &&
+      (!cp.startsAt || new Date(cp.startsAt) <= now) &&
+      (!cp.expiresAt || new Date(cp.expiresAt) >= now) &&
+      (cp.usageLimit === null || cp.usageLimit === undefined || cp.usedCount < cp.usageLimit);
+    if (couponValid && subtotalPaise >= toPaise(cp.minOrderAmount)) {
       if (cp.discountType === 'fixed') {
         discountPaise = Math.min(subtotalPaise, toPaise(cp.discountValue));
       } else {
@@ -489,8 +495,14 @@ router.post('/cart/coupon', optionalAuth, async (req: AuthRequest, res) => {
     .from(coupons)
     .where(and(eq(coupons.code, code), eq(coupons.isActive, true)))
     .limit(1);
-  if (!cp) {
-    return res.status(400).json({ success: false, error: 'Coupon code is invalid or expired.' });
+  const now = new Date();
+  const couponValid =
+    cp &&
+    (!cp.startsAt || new Date(cp.startsAt) <= now) &&
+    (!cp.expiresAt || new Date(cp.expiresAt) >= now) &&
+    (cp.usageLimit === null || cp.usageLimit === undefined || cp.usedCount < cp.usageLimit);
+  if (!couponValid) {
+    return res.status(400).json({ success: false, error: 'Coupon code is invalid, expired, or usage limit reached.' });
   }
 
   const preCheck = await buildCartSummary(cart);

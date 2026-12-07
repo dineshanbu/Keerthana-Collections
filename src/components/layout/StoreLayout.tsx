@@ -312,10 +312,11 @@ const AccountProfileDropdown: React.FC = () => {
 export const StoreLayout: React.FC<{
   children: React.ReactNode;
   fullFooter?: boolean;
+  compactFooter?: boolean;
   hideMobileSearch?: boolean;
   hideMobileBottomNav?: boolean;
   headerVariant?: 'default' | 'product';
-}> = ({ children, fullFooter = false, hideMobileSearch, hideMobileBottomNav, headerVariant = 'default' }) => {
+}> = ({ children, fullFooter = false, compactFooter = false, hideMobileSearch, hideMobileBottomNav, headerVariant = 'default' }) => {
   const {
     user,
     cart,
@@ -329,6 +330,8 @@ export const StoreLayout: React.FC<{
     mobileSheetOpen,
     toasts,
     dismissToast,
+    language,
+    setLanguage,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -513,6 +516,33 @@ export const StoreLayout: React.FC<{
         )}
         <NotificationBellControl mode="desktop" />
         {!isPdpHeader && <NotificationBellControl mode="mobile" />}
+
+        <div
+          role="group"
+          aria-label="Language"
+          className="hidden lg:inline-flex items-center rounded-lg border border-[#DEC9C3] bg-white/90 p-0.5 text-[11px] font-semibold"
+        >
+          <button
+            type="button"
+            data-lang-switch="en"
+            onClick={() => setLanguage('en')}
+            className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+              language === 'en' ? 'bg-[#800E30] text-white' : 'text-[#5B4048] hover:text-[#800E30]'
+            }`}
+          >
+            EN
+          </button>
+          <button
+            type="button"
+            data-lang-switch="ta"
+            onClick={() => setLanguage('ta')}
+            className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+              language === 'ta' ? 'bg-[#800E30] text-white' : 'text-[#5B4048] hover:text-[#800E30]'
+            }`}
+          >
+            தமிழ்
+          </button>
+        </div>
 
         <Link
           to="/wishlist"
@@ -702,7 +732,12 @@ export const StoreLayout: React.FC<{
       <main className="flex-1">{children}</main>
 
       {/* Compact High-Contrast Footer */}
-      <footer className="bg-gradient-to-b from-[#6F0D2A] to-[#4A0619] text-[#F8E7E3] relative overflow-hidden mt-4 sm:mt-8 no-print">
+      <footer
+        data-compact-footer={compactFooter ? 'true' : undefined}
+        className={`bg-gradient-to-b from-[#6F0D2A] to-[#4A0619] text-[#F8E7E3] relative overflow-hidden no-print ${
+          compactFooter ? 'mt-2 sm:mt-8' : 'mt-4 sm:mt-8'
+        }`}
+      >
         <div className="hidden lg:block absolute right-0 bottom-0 opacity-18 pointer-events-none">
           <CornerLotusArt className="w-56 h-56" color="#F6E1B7" />
         </div>
@@ -711,9 +746,11 @@ export const StoreLayout: React.FC<{
         </div>
 
         <div
-          className={`max-w-[1440px] mx-auto px-3.5 sm:px-8 pt-5 sm:pt-9 lg:pb-5 relative ${
+          className={`max-w-[1440px] mx-auto px-3.5 sm:px-8 ${
+            compactFooter ? 'pt-3.5 sm:pt-8' : 'pt-5 sm:pt-9'
+          } lg:pb-5 relative ${
             shouldHideMobileBottomNav
-              ? 'pb-[calc(5.2rem+env(safe-area-inset-bottom))]'
+              ? 'pb-[calc(5.8rem+env(safe-area-inset-bottom))]'
               : 'pb-[calc(4.6rem+env(safe-area-inset-bottom))]'
           }`}
         >
@@ -847,7 +884,7 @@ export const StoreLayout: React.FC<{
               </div>
 
               {/* Compact Mobile Accordion Footer (collapsed by default) */}
-              <div className="lg:hidden space-y-2 pb-3 border-b border-white/15">
+              <div className={`lg:hidden ${compactFooter ? 'space-y-1.5 pb-2' : 'space-y-2 pb-3'} border-b border-white/15`}>
                 <div className="flex items-center justify-between gap-2 pb-1">
                   <AariniLogo variant="dark" size="sm" />
                   <div className="flex items-center gap-2 shrink-0">
@@ -965,14 +1002,14 @@ export const StoreLayout: React.FC<{
                 ].map((acc) => {
                   const isOpen = Boolean(openFooterAcc[acc.key]);
                   return (
-                    <div key={acc.key} className="border-t border-white/15 pt-2.5">
+                    <div key={acc.key} className={`border-t border-white/15 ${compactFooter ? 'pt-1.5' : 'pt-2.5'}`}>
                       <button
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() =>
                           setOpenFooterAcc((prev) => ({ ...prev, [acc.key]: !prev[acc.key] }))
                         }
-                        className="w-full flex items-center justify-between py-1 text-left font-serif text-[15.5px] font-bold text-[#F6E1B7]"
+                        className={`w-full flex items-center justify-between ${compactFooter ? 'py-0.5 text-[14.5px]' : 'py-1 text-[15.5px]'} text-left font-serif font-bold text-[#F6E1B7]`}
                       >
                         <span>{acc.title}</span>
                         <ChevronDown
@@ -1048,6 +1085,25 @@ export const StoreLayout: React.FC<{
                 >
                   <X className="w-5 h-5" />
                 </button>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-[#E9E1DB]">
+                <span className="text-[12px] font-semibold text-[#5B4048]">Language / மொழி</span>
+                <div className="inline-flex items-center rounded-md border border-[#DEC9C3] bg-[#FCF7F2] p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setLanguage('en')}
+                    className={`px-2 py-0.5 rounded ${language === 'en' ? 'bg-[#800E30] text-white' : 'text-[#5B4048]'}`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLanguage('ta')}
+                    className={`px-2 py-0.5 rounded ${language === 'ta' ? 'bg-[#800E30] text-white' : 'text-[#5B4048]'}`}
+                  >
+                    தமிழ்
+                  </button>
+                </div>
               </div>
               <nav className="flex flex-col gap-1 text-sm font-medium text-[#3B232A]">
                 <div className="px-3 pt-1 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#9E6B24]">
@@ -1259,7 +1315,7 @@ export const StoreLayout: React.FC<{
               <ArrowUp className="w-4.5 h-4.5 sm:w-5 sm:h-5" strokeWidth={2.1} />
             </button>
           )}
-          {whatsappHref && (
+          {whatsappHref && !location.pathname.startsWith('/product/') && (
             <div className="relative group flex items-center">
               <span className="hidden sm:inline-flex pointer-events-none mr-2.5 px-3 py-1.5 rounded-lg bg-[#292020]/90 text-white text-xs font-medium whitespace-nowrap shadow-md opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                 Need help? Chat with us.
