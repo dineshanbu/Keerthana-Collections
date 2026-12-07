@@ -322,7 +322,7 @@ export const CartPage: React.FC = () => {
 
   const renderPriceDetails = () => (
     <div id="price-details" data-price-details="true" className="rounded-[10px] bg-white border border-[#EAE0D8] p-3 sm:p-4 space-y-3">
-      <h2 className="text-[16px] font-semibold text-[#292020]">Price Details</h2>
+      <h2 className="font-sans text-[16px] font-semibold text-[#292020]">Price Details</h2>
 
       <div className="space-y-2 text-[13px] border-t border-[#EFE6DF] pt-2.5">
         <div className="flex justify-between text-[#4B3138]">
@@ -413,7 +413,7 @@ export const CartPage: React.FC = () => {
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <h1 className="text-[20px] sm:text-[22px] font-semibold text-[#292020] truncate">
+            <h1 className="font-sans text-[20px] sm:text-[22px] font-semibold text-[#292020] truncate">
               My Cart {cart?.itemCount ? `(${cart.itemCount} ${cart.itemCount === 1 ? 'Item' : 'Items'})` : ''}
             </h1>
           </div>
@@ -442,7 +442,7 @@ export const CartPage: React.FC = () => {
               <div className="w-14 h-14 rounded-full bg-[#FAEEE7] text-[#800E30] mx-auto flex items-center justify-center">
                 <ShoppingBag className="w-7 h-7" strokeWidth={1.75} />
               </div>
-              <h2 className="text-[20px] font-semibold text-[#292020]">Your cart is empty</h2>
+              <h2 className="font-sans text-[20px] font-semibold text-[#292020]">Your cart is empty</h2>
               <p className="text-[13px] text-[#6B535A] max-w-sm mx-auto">
                 Discover handwoven Banarasi, Kanchipuram, Paithani, and Chanderi sarees curated for every occasion.
               </p>
@@ -459,7 +459,7 @@ export const CartPage: React.FC = () => {
 
             {recentProducts.length > 0 && (
               <section className="space-y-3">
-                <h3 className="text-[16px] font-semibold text-[#292020]">Recently Viewed Products</h3>
+                <h3 className="font-sans text-[16px] font-semibold text-[#292020]">Recently Viewed Products</h3>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
                   {recentProducts.map((p) => (
                     <ProductCard key={p.id} product={p} />
@@ -768,7 +768,7 @@ export const CartPage: React.FC = () => {
                     onClick={() => setSavedOpen((o) => !o)}
                     className="w-full flex items-center justify-between text-left cursor-pointer"
                   >
-                    <h3 className="text-[15px] font-semibold text-[#292020]">
+                    <h3 className="font-sans text-[15px] font-semibold text-[#292020]">
                       Saved for Later ({savedItems.length})
                     </h3>
                     <ChevronDown
@@ -915,7 +915,7 @@ export const CartPage: React.FC = () => {
               className="relative w-full sm:max-w-md bg-white rounded-t-[20px] sm:rounded-[16px] border border-[#EAE0D8] max-h-[84dvh] flex flex-col overflow-hidden shadow-2xl"
             >
               <div className="px-4 py-3 border-b border-[#EFE6DF] flex items-center justify-between">
-                <h3 className="text-[16px] font-semibold text-[#292020]">Apply Coupon</h3>
+                <h3 className="font-sans text-[16px] font-semibold text-[#292020]">Apply Coupon</h3>
                 <button
                   type="button"
                   onClick={() => setCouponSheetOpen(false)}
@@ -1054,7 +1054,7 @@ export const CartPage: React.FC = () => {
             >
               <div className="flex items-center justify-between pb-2 border-b border-[#EFE6DF]">
                 <div>
-                  <h3 className="text-[16px] font-semibold text-[#292020]">Choose Saree Finishing</h3>
+                  <h3 className="font-sans text-[16px] font-semibold text-[#292020]">Choose Saree Finishing</h3>
                   <p className="text-[12px] text-[#75645E] truncate max-w-[260px]">{editingItem.name}</p>
                 </div>
                 <button
@@ -1144,7 +1144,7 @@ export const CartPage: React.FC = () => {
               className="relative w-full max-w-sm rounded-[14px] bg-white border border-[#EAE0D8] p-5 space-y-4 shadow-2xl"
             >
               <div className="space-y-1">
-                <h3 className="text-[16px] font-semibold text-[#292020]">Remove all items?</h3>
+                <h3 className="font-sans text-[16px] font-semibold text-[#292020]">Remove all items?</h3>
                 <p className="text-[13px] text-[#6B535A]">
                   Are you sure you want to remove all sarees from your cart? Items saved for later will stay safe.
                 </p>

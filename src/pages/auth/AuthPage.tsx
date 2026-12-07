@@ -635,7 +635,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
             <div className="w-10 h-10 rounded-lg bg-[#FAEEE7] text-[#800E30] flex items-center justify-center">
               <MailCheck className="w-5 h-5" />
             </div>
-            <h1 className="text-[22px] sm:text-[24px] font-semibold text-[#292020] leading-tight">
+            <h1 className="font-sans text-[22px] sm:text-[24px] font-semibold text-[#292020] leading-tight">
               Verify your email
             </h1>
             <p className="text-[13px] sm:text-[14px] text-[#6B535A]">
@@ -707,7 +707,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
         <div className="space-y-4">
           {/* Heading + Description */}
           <div className="space-y-1">
-            <h1 className="text-[22px] sm:text-[24px] font-semibold text-[#292020] leading-tight">
+            <h1 className="font-sans text-[22px] sm:text-[24px] font-semibold text-[#292020] leading-tight">
               {titles[initialMode]}
             </h1>
             <p className="text-[13px] sm:text-[14px] text-[#6B535A] leading-snug">

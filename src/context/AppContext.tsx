@@ -254,7 +254,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const id = `${now}_${Math.random().toString(36).slice(2, 7)}`;
 
       setToasts((prev) => [
-        ...prev.slice(-2),
+        ...prev.slice(-1),
         {
           id,
           type,
