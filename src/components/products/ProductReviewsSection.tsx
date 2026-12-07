@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckCircle2,
   Edit3,
   MessageSquarePlus,
+  RotateCcw,
   ShieldCheck,
   Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -51,6 +53,10 @@ export const ProductReviewsSection: React.FC<{
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [deletingReviewId, setDeletingReviewId] = useState<number | null>(null);
+  const onStatsUpdatedRef = useRef(onReviewStatsUpdated);
+  onStatsUpdatedRef.current = onReviewStatsUpdated;
 
   // Create / Edit Review form state
   const [revRating, setRevRating] = useState(5);
@@ -78,13 +84,14 @@ export const ProductReviewsSection: React.FC<{
     async (targetPage: number, append: boolean) => {
       if (append) setLoadingMore(true);
       else setLoading(true);
+      setFetchError(null);
       try {
         const { data } = await api.get(`/products/${productSlug}/reviews`, {
           params: {
             sort,
             rating: ratingFilter > 0 ? ratingFilter : undefined,
             page: targetPage,
-            limit: 5,
+            limit: 3,
           },
         });
         if (data?.success) {
@@ -96,21 +103,46 @@ export const ProductReviewsSection: React.FC<{
           });
           if (data.ratingSummary) {
             setSummary(data.ratingSummary);
-            onReviewStatsUpdated?.(data.ratingSummary);
+            onStatsUpdatedRef.current?.(data.ratingSummary);
           }
           setMyUsage(data.myReviewUsage || null);
           setPage(targetPage);
           setTotalPages(data.pagination?.totalPages || 1);
+        } else {
+          setFetchError(data?.error || 'Could not load reviews.');
         }
       } catch {
         if (!append) setReviews([]);
+        setFetchError('Unable to load reviews right now. Please retry.');
       } finally {
         setLoading(false);
         setLoadingMore(false);
       }
     },
-    [productSlug, sort, ratingFilter, onReviewStatsUpdated]
+    [productSlug, sort, ratingFilter]
   );
+
+  const handleDeleteReview = async (reviewId: number) => {
+    if (deletingReviewId !== null) return;
+    setDeletingReviewId(reviewId);
+    try {
+      const { data } = await api.delete(`/products/${productId}/reviews/${reviewId}`);
+      if (data?.success) {
+        showToast('Your review was deleted.', 'success');
+        if (editingReviewId === reviewId) {
+          setEditingReviewId(null);
+          setRevTitle('');
+          setRevComment('');
+          setRevRating(5);
+        }
+        await fetchReviews(1, false);
+      }
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Could not delete review.', 'error');
+    } finally {
+      setDeletingReviewId(null);
+    }
+  };
 
   useEffect(() => {
     void fetchReviews(1, false);
@@ -224,7 +256,7 @@ export const ProductReviewsSection: React.FC<{
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#EFE6DF]">
         <div>
-          <h4 className="font-serif text-lg font-bold text-[#800E30]">
+          <h4 className="text-[16px] font-semibold text-[#292020]">
             {editingReviewId ? 'Edit Your Review' : 'Write a Review'}
           </h4>
           {user && (
@@ -365,13 +397,23 @@ export const ProductReviewsSection: React.FC<{
                   >
                     {mr.moderationStatus || (mr.isApproved ? 'approved' : 'pending')}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => startEditReview(mr)}
-                    className="text-[#800E30] font-semibold hover:underline inline-flex items-center gap-0.5"
-                  >
-                    <Edit3 className="w-3 h-3" /> Edit
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => startEditReview(mr)}
+                      className="text-[#800E30] font-semibold hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <Edit3 className="w-3 h-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingReviewId === mr.id}
+                      onClick={() => void handleDeleteReview(mr.id)}
+                      className="text-[#B3263A] font-semibold hover:underline inline-flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3 h-3" /> Delete
+                    </button>
+                  </div>
                 </div>
                 {mr.title && <div className="font-semibold text-[#2D181E] truncate">{mr.title}</div>}
                 <p className="text-[#5B4048] line-clamp-2">{mr.comment}</p>
@@ -392,7 +434,7 @@ export const ProductReviewsSection: React.FC<{
           {/* Summary + 5-Star Distribution */}
           <div className="rounded-2xl bg-[#FCF7F2] border border-[#E5D1BA] p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
             <div className="sm:col-span-4 text-center sm:border-r sm:border-[#E5D1BA] sm:pr-4 space-y-1">
-              <div className="font-serif text-3xl sm:text-4xl font-bold text-[#800E30] tabular-nums">
+              <div className="text-3xl font-bold text-[#800E30] tabular-nums">
                 {summary.averageRating > 0 ? summary.averageRating.toFixed(1) : '—'}
               </div>
               <div className="flex items-center justify-center gap-0.5 text-[#D4A15A]">
@@ -479,12 +521,23 @@ export const ProductReviewsSection: React.FC<{
               <div className="h-24 rounded-xl aarini-skeleton" />
               <div className="h-24 rounded-xl aarini-skeleton" />
             </div>
+          ) : fetchError ? (
+            <div className="rounded-xl bg-[#FFFDFB] border border-[#EAE0D8] p-5 text-center space-y-2.5 text-[13px] text-[#5B4048]">
+              <p>{fetchError}</p>
+              <button
+                type="button"
+                onClick={() => void fetchReviews(1, false)}
+                className="h-9 px-4 rounded-lg border border-[#800E30] text-[#800E30] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Retry
+              </button>
+            </div>
           ) : reviews.length === 0 ? (
-            <div className="rounded-xl bg-[#FFFBF6] border border-[#E5D1BA] p-6 text-center space-y-2 text-xs text-[#6B535A]">
+            <div className="rounded-xl bg-[#FCF7F2] border border-[#EAE0D8] p-5 text-center space-y-2 text-[13px] text-[#6B535A]">
               <p>
                 {ratingFilter > 0
                   ? `No approved ${ratingFilter}-star reviews for this saree yet.`
-                  : 'No published reviews yet. Be the first to share how this saree drapes!'}
+                  : 'No reviews yet. Be the first to share your experience.'}
               </p>
             </div>
           ) : (
@@ -559,7 +612,7 @@ export const ProductReviewsSection: React.FC<{
               className="relative bg-[#FFFDFB] rounded-t-[24px] max-h-[85dvh] flex flex-col overflow-hidden border-t border-[#E5D1BA]"
             >
               <div className="px-4 py-3.5 border-b border-[#EFE6DF] flex items-center justify-between">
-                <h3 className="font-serif text-lg font-bold text-[#800E30]">
+                <h3 className="text-[16px] font-semibold text-[#292020]">
                   Customer Reviews ({summary.totalApproved})
                 </h3>
                 <button

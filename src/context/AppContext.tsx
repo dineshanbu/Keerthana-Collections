@@ -10,6 +10,7 @@ import type {
   Category,
   NotificationPopupCampaign,
   PaymentConfig,
+  Product,
   SiteSettings,
   Testimonial,
   User,
@@ -71,6 +72,12 @@ interface AppContextValue {
   refreshCart: (deliveryMethod?: string) => Promise<void>;
   refreshWishlist: () => Promise<void>;
   addToCart: (productId: number, quantity?: number, variantLabel?: string, openDrawer?: boolean) => Promise<boolean>;
+  addingToCartIds: number[];
+  variantSheetProduct: Product | null;
+  openVariantSheet: (product: Product) => void;
+  closeVariantSheet: () => void;
+  recentlyViewedIds: number[];
+  recordRecentlyViewed: (productId: number) => void;
   updateCartItemQty: (itemId: number, quantity: number) => Promise<void>;
   removeCartItem: (itemId: number) => Promise<void>;
   toggleSaveForLater: (itemId: number, saved: boolean) => Promise<void>;
@@ -182,6 +189,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activePopup, setActivePopup] = useState<NotificationPopupCampaign | null>(null);
   const [soundMuted, setSoundMuted] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [addingToCartIds, setAddingToCartIds] = useState<number[]>([]);
+  const addingCartLockRef = useRef<Set<number>>(new Set());
+  const [variantSheetProduct, setVariantSheetProduct] = useState<Product | null>(null);
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<number[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('keerthana_recently_viewed');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((n) => Number.isFinite(Number(n))).map(Number).slice(0, 10) : [];
+    } catch {
+      return [];
+    }
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const socketRef = useRef<Socket | null>(null);
   const lastToastKeyRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
@@ -591,13 +610,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Signed out safely.', 'info');
   }, [refreshCart, refreshWishlist, showToast]);
 
+  const recordRecentlyViewed = useCallback((productId: number) => {
+    if (!Number.isFinite(productId) || productId <= 0) return;
+    setRecentlyViewedIds((prev) => {
+      const next = [productId, ...prev.filter((id) => id !== productId)].slice(0, 10);
+      try {
+        window.localStorage.setItem('keerthana_recently_viewed', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
   const addToCart = useCallback(
     async (productId: number, quantity = 1, variantLabel?: string, openDrawer = true) => {
+      if (addingCartLockRef.current.has(productId)) {
+        return false;
+      }
+      addingCartLockRef.current.add(productId);
+      setAddingToCartIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
       try {
         const { data } = await api.post('/cart/items', { productId, quantity, variantLabel });
         if (data?.success) {
           setCart(data.cart);
-          showToast('Added to your saree bag', 'success');
+          showToast('Product added to your cart', 'success', 'Added to Cart', {
+            actionLabel: 'View Cart',
+            actionUrl: '/cart',
+            durationMs: 3200,
+          });
           if (openDrawer) setCartDrawerOpen(true);
           return true;
         }
@@ -605,6 +646,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err: any) {
         showToast(err?.response?.data?.error || 'Could not add item to cart.', 'error');
         return false;
+      } finally {
+        addingCartLockRef.current.delete(productId);
+        setAddingToCartIds((prev) => prev.filter((id) => id !== productId));
       }
     },
     [showToast]
@@ -748,6 +792,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshCart,
         refreshWishlist,
         addToCart,
+        addingToCartIds,
+        variantSheetProduct,
+        openVariantSheet: (p: Product) => setVariantSheetProduct(p),
+        closeVariantSheet: () => setVariantSheetProduct(null),
+        recentlyViewedIds,
+        recordRecentlyViewed,
         updateCartItemQty,
         removeCartItem,
         toggleSaveForLater,

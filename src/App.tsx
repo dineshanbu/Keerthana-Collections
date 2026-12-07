@@ -80,7 +80,7 @@ export default function App() {
           <Route path="/account/support" element={<AccountDashboardPage initialSection="support" />} />
 
           {/* CMS & Support Pages */}
-          <Route path="/about-us" element={<DynamicPolicyPage slug="about-us" eyebrow="THE AARINI HERITAGE" />} />
+          <Route path="/about-us" element={<DynamicPolicyPage slug="about-us" eyebrow="THE KEERTHANA HERITAGE" />} />
           <Route path="/faqs" element={<DynamicPolicyPage slug="faqs" eyebrow="HELP CENTER" />} />
           <Route path="/shipping-policy" element={<DynamicPolicyPage slug="shipping-policy" eyebrow="DELIVERY & CARE" />} />
           <Route path="/return-refund-policy" element={<DynamicPolicyPage slug="return-refund-policy" eyebrow="RETURNS & EXCHANGES" />} />

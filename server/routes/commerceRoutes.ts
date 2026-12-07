@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import { Router } from 'express';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import {
   addresses,
@@ -20,6 +20,7 @@ import {
   payments,
   productImages,
   products,
+  productVariants,
   returnRequests,
   shipments,
   siteSettings,
@@ -41,6 +42,13 @@ import {
   notifyCustomer,
   renderNotificationTemplate,
 } from '../services/notificationService.ts';
+import {
+  createOrderAccessToken,
+  normalizeIndianState,
+  sanitizeOrderHistoryNote,
+  verifyOrderAccessToken,
+} from '../utils/addressUtils.ts';
+import { getProductStatsMap } from '../utils/productStats.ts';
 
 const router = Router();
 
@@ -84,15 +92,48 @@ async function resolveOrCreateCart(req: AuthRequest) {
       .from(carts)
       .where(eq(carts.userId, req.authUser.id))
       .limit(1);
-    if (existing) return existing;
 
-    // Merge guest cart if present
     const [guestCart] = await db
       .select()
       .from(carts)
-      .where(eq(carts.sessionToken, sessionToken))
+      .where(and(eq(carts.sessionToken, sessionToken), isNull(carts.userId)))
       .limit(1);
-    if (guestCart && !guestCart.userId) {
+
+    if (existing) {
+      if (guestCart && guestCart.id !== existing.id) {
+        const guestItems = await db.select().from(cartItems).where(eq(cartItems.cartId, guestCart.id));
+        if (guestItems.length > 0) {
+          const userItems = await db.select().from(cartItems).where(eq(cartItems.cartId, existing.id));
+          const prodIds = Array.from(new Set(guestItems.map((i) => i.productId)));
+          const prodRows = prodIds.length > 0 ? await db.select().from(products).where(inArray(products.id, prodIds)) : [];
+          const stockMap = new Map(prodRows.map((p) => [p.id, p.stockQuantity]));
+
+          for (const gItem of guestItems) {
+            const match = userItems.find(
+              (u) =>
+                u.productId === gItem.productId &&
+                (u.variantLabel || null) === (gItem.variantLabel || null) &&
+                u.savedForLater === gItem.savedForLater
+            );
+            const maxStock = Math.max(1, stockMap.get(gItem.productId) ?? 10);
+            if (match) {
+              const mergedQty = Math.min(maxStock, match.quantity + gItem.quantity);
+              await db.update(cartItems).set({ quantity: mergedQty }).where(eq(cartItems.id, match.id));
+            } else {
+              await db.update(cartItems).set({ cartId: existing.id }).where(eq(cartItems.id, gItem.id));
+            }
+          }
+        }
+        const updates: Partial<typeof carts.$inferInsert> = { updatedAt: new Date() };
+        if (!existing.couponCode && guestCart.couponCode) updates.couponCode = guestCart.couponCode;
+        if (!existing.giftNote && guestCart.giftNote) updates.giftNote = guestCart.giftNote;
+        await db.update(carts).set(updates).where(eq(carts.id, existing.id));
+        await db.delete(carts).where(eq(carts.id, guestCart.id));
+      }
+      return existing;
+    }
+
+    if (guestCart) {
       const [claimed] = await db
         .update(carts)
         .set({ userId: req.authUser.id, updatedAt: new Date() })
@@ -119,34 +160,52 @@ async function resolveOrCreateCart(req: AuthRequest) {
   return created;
 }
 
-async function buildCartSummary(
-  cart: typeof carts.$inferSelect,
-  deliveryMethod = 'Standard Delivery',
-  stateOrPincode?: string | null
+async function buildSummaryFromLineItems(
+  rows: { item: { id: number; quantity: number; variantLabel: string | null; savedForLater: boolean }; product: typeof products.$inferSelect }[],
+  opts: {
+    cartId: number;
+    couponCode?: string | null;
+    giftNote?: string | null;
+    deliveryMethod?: string;
+    stateOrPincode?: string | null;
+  }
 ) {
-  const rows = await db
-    .select({ item: cartItems, product: products })
-    .from(cartItems)
-    .innerJoin(products, eq(cartItems.productId, products.id))
-    .where(eq(cartItems.cartId, cart.id))
-    .orderBy(asc(cartItems.createdAt));
-
+  const deliveryMethod = opts.deliveryMethod || 'Standard Delivery';
+  const stateOrPincode = opts.stateOrPincode;
   const prodIds = rows.map((r) => r.product.id);
-  const imgs =
+  const [imgs, varRows] =
     prodIds.length > 0
-      ? await db
-          .select()
-          .from(productImages)
-          .where(inArray(productImages.productId, prodIds))
-          .orderBy(asc(productImages.sortOrder))
-      : [];
+      ? await Promise.all([
+          db
+            .select()
+            .from(productImages)
+            .where(inArray(productImages.productId, prodIds))
+            .orderBy(asc(productImages.sortOrder)),
+          db.select().from(productVariants).where(inArray(productVariants.productId, prodIds)),
+        ])
+      : [[], []];
   const imgMap = new Map<number, string>();
   for (const i of imgs) {
     if (!imgMap.has(i.productId)) imgMap.set(i.productId, i.imageUrl);
   }
+  const variantMap = new Map<number, (typeof productVariants.$inferSelect)[]>();
+  for (const v of varRows) {
+    const arr = variantMap.get(v.productId) || [];
+    arr.push(v);
+    variantMap.set(v.productId, arr);
+  }
 
   const mapped = rows.map(({ item, product }) => {
-    const unitPricePaise = toPaise(product.sellingPrice);
+    const pVars = variantMap.get(product.id) || [];
+    const matchedVar = item.variantLabel
+      ? pVars.find(
+          (v) =>
+            `${v.sareeLength} • ${v.blouseOption}` === item.variantLabel ||
+            v.sareeLength === item.variantLabel
+        )
+      : null;
+    const variantDeltaPaise = matchedVar ? toPaise(matchedVar.priceDelta) : 0;
+    const unitPricePaise = toPaise(product.sellingPrice) + variantDeltaPaise;
     const lineTotalPaise = unitPricePaise * item.quantity;
     return {
       id: item.id,
@@ -175,11 +234,11 @@ async function buildCartSummary(
 
   let discountPaise = 0;
   let appliedCoupon: { code: string; description: string | null } | null = null;
-  if (cart.couponCode && subtotalPaise > 0) {
+  if (opts.couponCode && subtotalPaise > 0) {
     const [cp] = await db
       .select()
       .from(coupons)
-      .where(and(eq(coupons.code, cart.couponCode.toUpperCase()), eq(coupons.isActive, true)))
+      .where(and(eq(coupons.code, opts.couponCode.toUpperCase()), eq(coupons.isActive, true)))
       .limit(1);
     if (cp && subtotalPaise >= toPaise(cp.minOrderAmount)) {
       if (cp.discountType === 'fixed') {
@@ -203,7 +262,7 @@ async function buildCartSummary(
   });
 
   return {
-    id: cart.id,
+    id: opts.cartId,
     items: activeItems,
     savedItems,
     itemCount,
@@ -224,8 +283,48 @@ async function buildCartSummary(
     shippingDetails: shippingCalc,
     couponCode: appliedCoupon?.code || null,
     couponDescription: appliedCoupon?.description || null,
-    giftNote: cart.giftNote || '',
+    giftNote: opts.giftNote || '',
   };
+}
+
+async function resolveBuyNowRows(buyNowItem: { productId?: unknown; quantity?: unknown; variantLabel?: unknown }) {
+  const productId = Number(buyNowItem?.productId);
+  const quantity = Math.max(1, Math.min(10, Number(buyNowItem?.quantity || 1)));
+  if (!Number.isFinite(productId) || productId <= 0) return null;
+  const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+  if (!product || product.status !== 'published') return null;
+  return [
+    {
+      item: {
+        id: -productId,
+        quantity,
+        variantLabel: buyNowItem?.variantLabel ? String(buyNowItem.variantLabel) : null,
+        savedForLater: false,
+      },
+      product,
+    },
+  ];
+}
+
+async function buildCartSummary(
+  cart: typeof carts.$inferSelect,
+  deliveryMethod = 'Standard Delivery',
+  stateOrPincode?: string | null
+) {
+  const rows = await db
+    .select({ item: cartItems, product: products })
+    .from(cartItems)
+    .innerJoin(products, eq(cartItems.productId, products.id))
+    .where(eq(cartItems.cartId, cart.id))
+    .orderBy(asc(cartItems.createdAt));
+
+  return buildSummaryFromLineItems(rows, {
+    cartId: cart.id,
+    couponCode: cart.couponCode,
+    giftNote: cart.giftNote,
+    deliveryMethod,
+    stateOrPincode,
+  });
 }
 
 // Cart Routes
@@ -247,6 +346,22 @@ router.post('/checkout/calculate', optionalAuth, async (req: AuthRequest, res) =
     const cart = await resolveOrCreateCart(req);
     const deliveryMethod = String(req.body?.deliveryMethod || 'Standard Delivery');
     const stateOrPincode = String(req.body?.pincode || req.body?.state || '').trim() || null;
+    const buyNowInput = req.body?.buyNowItem;
+    if (buyNowInput && typeof buyNowInput === 'object') {
+      const rows = await resolveBuyNowRows(buyNowInput);
+      if (!rows) {
+        return res.status(404).json({ success: false, error: 'Selected Buy Now saree was not found.' });
+      }
+      const couponOverride = req.body?.couponCode !== undefined ? (req.body.couponCode ? String(req.body.couponCode) : null) : cart.couponCode;
+      const summary = await buildSummaryFromLineItems(rows, {
+        cartId: cart.id,
+        couponCode: couponOverride,
+        giftNote: cart.giftNote,
+        deliveryMethod,
+        stateOrPincode,
+      });
+      return res.json({ success: true, cart: summary, calculation: summary.shippingDetails });
+    }
     const summary = await buildCartSummary(cart, deliveryMethod, stateOrPincode);
     return res.json({ success: true, cart: summary, calculation: summary.shippingDetails });
   } catch {
@@ -269,17 +384,26 @@ router.post('/cart/items', optionalAuth, async (req: AuthRequest, res) => {
     }
 
     const cart = await resolveOrCreateCart(req);
+    const variantCond = variantLabel
+      ? eq(cartItems.variantLabel, variantLabel)
+      : isNull(cartItems.variantLabel);
     const existing = await db
       .select()
       .from(cartItems)
-      .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.productId, productId), eq(cartItems.savedForLater, false)))
+      .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.productId, productId), eq(cartItems.savedForLater, false), variantCond))
       .limit(1);
 
     if (existing.length > 0) {
+      if (existing[0].quantity >= product.stockQuantity) {
+        return res.status(400).json({
+          success: false,
+          error: `Only ${product.stockQuantity} left in stock — maximum quantity already in bag.`,
+        });
+      }
       const nextQty = Math.min(product.stockQuantity, existing[0].quantity + quantity);
       await db
         .update(cartItems)
-        .set({ quantity: nextQty, variantLabel: variantLabel || existing[0].variantLabel })
+        .set({ quantity: nextQty })
         .where(eq(cartItems.id, existing[0].id));
     } else {
       await db.insert(cartItems).values({
@@ -437,7 +561,7 @@ router.get('/wishlist', optionalAuth, async (req: AuthRequest, res) => {
       .orderBy(desc(wishlistItems.createdAt));
 
     const ids = rows.map((r) => r.product.id);
-    const [imgs, catRows] = await Promise.all([
+    const [imgs, catRows, varRows, statsMap] = await Promise.all([
       ids.length > 0
         ? db
             .select()
@@ -446,17 +570,28 @@ router.get('/wishlist', optionalAuth, async (req: AuthRequest, res) => {
             .orderBy(asc(productImages.sortOrder))
         : [],
       db.select().from(categories),
+      ids.length > 0
+        ? db.select().from(productVariants).where(inArray(productVariants.productId, ids))
+        : [],
+      getProductStatsMap(ids),
     ]);
     const imgMap = new Map<number, string>();
     for (const i of imgs) {
       if (!imgMap.has(i.productId)) imgMap.set(i.productId, i.imageUrl);
     }
     const catMap = new Map(catRows.map((c) => [c.id, c]));
+    const varMap = new Map<number, (typeof productVariants.$inferSelect)[]>();
+    for (const v of varRows) {
+      const arr = varMap.get(v.productId) || [];
+      arr.push(v);
+      varMap.set(v.productId, arr);
+    }
 
     return res.json({
       success: true,
       items: rows.map((r) => {
         const cat = r.product.categoryId ? catMap.get(r.product.categoryId) : null;
+        const st = statsMap.get(r.product.id);
         return {
           id: r.item.id,
           productId: r.product.id,
@@ -468,6 +603,14 @@ router.get('/wishlist', optionalAuth, async (req: AuthRequest, res) => {
             categoryName: cat?.name || null,
             categorySlug: cat?.slug || null,
             primaryImage: imgMap.get(r.product.id) || null,
+            variants: (varMap.get(r.product.id) || []).map((v) => ({
+              ...v,
+              priceDelta: Number(v.priceDelta),
+            })),
+            averageRating: st?.averageRating ?? 0,
+            reviewCount: st?.totalApprovedReviews ?? 0,
+            totalApprovedReviews: st?.totalApprovedReviews ?? 0,
+            totalPurchasingCustomers: st?.totalPurchasingCustomers ?? 0,
           },
         };
       }),
@@ -557,17 +700,45 @@ router.post('/checkout/place-order', optionalAuth, async (req: AuthRequest, res)
     const cart = await resolveOrCreateCart(req);
     const deliveryMethod = String(req.body?.deliveryMethod || 'Standard Delivery');
     const paymentMethod = String(req.body?.paymentMethod || 'Cash on Delivery (COD)');
-    const shipAddr = req.body?.shippingAddress || {};
-    const billAddr = req.body?.sameBillingAsShipping ? shipAddr : req.body?.billingAddress || shipAddr;
+    const rawShipAddr = req.body?.shippingAddress || {};
+    const shipAddr = {
+      ...rawShipAddr,
+      state: normalizeIndianState(rawShipAddr.state, rawShipAddr.pincode),
+      country: 'India',
+    };
+    const rawBillAddr = req.body?.sameBillingAsShipping ? shipAddr : req.body?.billingAddress || shipAddr;
+    const billAddr = {
+      ...rawBillAddr,
+      state: normalizeIndianState(rawBillAddr.state, rawBillAddr.pincode),
+      country: 'India',
+    };
     if (!shipAddr.fullName || !shipAddr.phone || !shipAddr.addressLine1 || !shipAddr.city || !shipAddr.pincode) {
       return res.status(400).json({ success: false, error: 'Please complete all required shipping address fields.' });
     }
 
-    const summary = await buildCartSummary(
-      cart,
-      deliveryMethod,
-      String(shipAddr.pincode || shipAddr.state || '').trim() || null
-    );
+    const buyNowInput = req.body?.buyNowItem;
+    const isBuyNow = Boolean(buyNowInput && typeof buyNowInput === 'object');
+    let summary: Awaited<ReturnType<typeof buildCartSummary>>;
+    if (isBuyNow) {
+      const buyRows = await resolveBuyNowRows(buyNowInput);
+      if (!buyRows) {
+        return res.status(404).json({ success: false, error: 'Selected saree was not found.' });
+      }
+      const couponOverride = req.body?.couponCode !== undefined ? (req.body.couponCode ? String(req.body.couponCode) : null) : cart.couponCode;
+      summary = await buildSummaryFromLineItems(buyRows, {
+        cartId: cart.id,
+        couponCode: couponOverride,
+        giftNote: cart.giftNote,
+        deliveryMethod,
+        stateOrPincode: String(shipAddr.pincode || shipAddr.state || '').trim() || null,
+      });
+    } else {
+      summary = await buildCartSummary(
+        cart,
+        deliveryMethod,
+        String(shipAddr.pincode || shipAddr.state || '').trim() || null
+      );
+    }
 
     if (summary.items.length === 0) {
       return res.status(400).json({ success: false, error: 'Your shopping cart is empty.' });
@@ -663,7 +834,10 @@ router.post('/checkout/place-order', optionalAuth, async (req: AuthRequest, res)
           totalAmount: summary.totalAmount.toFixed(2),
           freeShippingApplied: Boolean(summary.freeShippingQualified),
           appliedShippingThreshold: Number(summary.freeShippingThreshold).toFixed(2),
-          shippingRuleSnapshot: summary.shippingDetails.ruleSnapshot,
+          shippingRuleSnapshot: {
+            ...summary.shippingDetails.ruleSnapshot,
+            checkoutMode: isBuyNow ? 'buy_now' : 'cart',
+          },
           couponCode: summary.couponCode,
           giftNote: req.body?.giftNote ? String(req.body.giftNote) : summary.giftNote || null,
           orderNote: req.body?.orderNote ? String(req.body.orderNote) : null,
@@ -696,28 +870,22 @@ router.post('/checkout/place-order', optionalAuth, async (req: AuthRequest, res)
         orderId: order.id,
         status: initialOrderStatus,
         note: isCOD
-          ? 'Cash on Delivery order confirmed and sent to Keerthana Collections warehouse.'
-          : 'Order initiated. Awaiting Razorpay payment verification.',
-        location: 'Bengaluru Studio, Karnataka',
+          ? 'Cash on Delivery order confirmed. Your saree is being prepared for dispatch.'
+          : 'Order initiated. Awaiting payment confirmation.',
+        location: null,
         changedBy: 'System',
       });
 
-      await tx.insert(shipments).values({
-        orderId: order.id,
-        carrier: 'Keerthana Express Logistics',
-        trackingNumber: `AAR${orderNumber.slice(-6)}IN`,
-        currentLocation: 'Bengaluru Warehouse, Karnataka',
-        status: initialOrderStatus,
-      });
-
-      await tx.insert(invoices).values({
-        orderId: order.id,
-        invoiceNumber: `INV-${orderNumber}`,
-        gstin: String(settings.gstin || '29AAACA1234B1Z5'),
-        subtotal: summary.subtotal.toFixed(2),
-        taxAmount: summary.taxAmount.toFixed(2),
-        totalAmount: summary.totalAmount.toFixed(2),
-      });
+      if (isCOD) {
+        await tx.insert(invoices).values({
+          orderId: order.id,
+          invoiceNumber: `INV-${orderNumber}`,
+          gstin: String(settings.gstin || '29AAACA1234B1Z5'),
+          subtotal: summary.subtotal.toFixed(2),
+          taxAmount: summary.taxAmount.toFixed(2),
+          totalAmount: summary.totalAmount.toFixed(2),
+        });
+      }
 
       if (summary.couponCode) {
         await tx
@@ -769,8 +937,8 @@ router.post('/checkout/place-order', optionalAuth, async (req: AuthRequest, res)
         }
       }
 
-      // Clear active cart items for COD immediately; for online payments clear on verify
-      if (isCOD) {
+      // Clear active cart items for regular cart COD immediately (never wipe cart during Buy Now)
+      if (isCOD && !isBuyNow) {
         await tx
           .delete(cartItems)
           .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.savedForLater, false)));
@@ -865,6 +1033,7 @@ router.post('/checkout/place-order', optionalAuth, async (req: AuthRequest, res)
     return res.status(201).json({
       success: true,
       order: { ...createdOrder.order, totalAmount: Number(createdOrder.order.totalAmount) },
+      orderAccessToken: createOrderAccessToken(orderNumber),
       payment: isCOD
         ? null
         : {
@@ -1017,10 +1186,23 @@ router.post('/payments/verify', optionalAuth, async (req: AuthRequest, res) => {
     await db.insert(orderStatusHistory).values({
       orderId: order.id,
       status: 'Confirmed',
-      note: `Payment verified (${paymentId}). Order confirmed for dispatch.`,
-      location: 'Bengaluru Studio, Karnataka',
-      changedBy: 'Razorpay Verified',
+      note: 'Payment confirmed. Your saree order is confirmed for preparation.',
+      location: null,
+      changedBy: 'System',
     });
+
+    const existingInv = await db.select().from(invoices).where(eq(invoices.orderId, order.id)).limit(1);
+    if (existingInv.length === 0) {
+      const storeCfg = await getSettings();
+      await db.insert(invoices).values({
+        orderId: order.id,
+        invoiceNumber: `INV-${order.orderNumber}`,
+        gstin: String(storeCfg.gstin || '29AAACA1234B1Z5'),
+        subtotal: Number(order.subtotal).toFixed(2),
+        taxAmount: Number(order.taxAmount).toFixed(2),
+        totalAmount: Number(order.totalAmount).toFixed(2),
+      });
+    }
 
     if (order.userId) {
       await notifyCustomer({
@@ -1038,14 +1220,21 @@ router.post('/payments/verify', optionalAuth, async (req: AuthRequest, res) => {
       });
     }
 
-    // Clear active cart now that payment succeeded
-    const cart = await resolveOrCreateCart(req);
-    await db
-      .delete(cartItems)
-      .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.savedForLater, false)));
-    await db.update(carts).set({ couponCode: null, giftNote: null }).where(eq(carts.id, cart.id));
+    // Clear active cart now that payment succeeded (only for cart checkout, never Buy Now)
+    const ruleSnapshot = (order.shippingRuleSnapshot || {}) as Record<string, any>;
+    if (ruleSnapshot.checkoutMode !== 'buy_now') {
+      const cart = await resolveOrCreateCart(req);
+      await db
+        .delete(cartItems)
+        .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.savedForLater, false)));
+      await db.update(carts).set({ couponCode: null, giftNote: null }).where(eq(carts.id, cart.id));
+    }
 
-    return res.json({ success: true, orderNumber: order.orderNumber, paymentId });
+    return res.json({
+      success: true,
+      orderNumber: order.orderNumber,
+      orderAccessToken: createOrderAccessToken(order.orderNumber),
+    });
   } catch (err) {
     console.error('Verify payment error:', err);
     return res.status(500).json({ success: false, error: 'Payment verification error.' });
@@ -1074,7 +1263,21 @@ router.post('/payments/webhook', async (req, res) => {
       const [payment] = await db.select().from(payments).where(eq(payments.gatewayOrderId, gatewayOrderId)).limit(1);
       if (payment && Number(remotePayment.amount) === toPaise(payment.amount) && remotePayment.currency === payment.currency) {
         await db.update(payments).set({ gatewayPaymentId: String(remotePayment.id), status: 'Captured' }).where(eq(payments.id, payment.id));
-        await db.update(orders).set({ orderStatus: 'Confirmed', paymentStatus: 'Paid', fulfillmentStatus: 'Confirmed', updatedAt: new Date() }).where(eq(orders.id, payment.orderId));
+        const [paidOrd] = await db.update(orders).set({ orderStatus: 'Confirmed', paymentStatus: 'Paid', fulfillmentStatus: 'Confirmed', updatedAt: new Date() }).where(eq(orders.id, payment.orderId)).returning();
+        if (paidOrd) {
+          const existingInv = await db.select().from(invoices).where(eq(invoices.orderId, paidOrd.id)).limit(1);
+          if (existingInv.length === 0) {
+            const storeCfg = await getSettings();
+            await db.insert(invoices).values({
+              orderId: paidOrd.id,
+              invoiceNumber: `INV-${paidOrd.orderNumber}`,
+              gstin: String(storeCfg.gstin || '29AAACA1234B1Z5'),
+              subtotal: Number(paidOrd.subtotal).toFixed(2),
+              taxAmount: Number(paidOrd.taxAmount).toFixed(2),
+              totalAmount: Number(paidOrd.totalAmount).toFixed(2),
+            });
+          }
+        }
       }
     }
   }
@@ -1122,7 +1325,38 @@ router.get('/orders/:orderNumber', optionalAuth, async (req: AuthRequest, res) =
   const [order] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
   if (!order) return res.status(404).json({ success: false, error: 'Order not found.' });
 
-  const [items, history, shipRows, invRows, payRows] = await Promise.all([
+  const isAdmin = req.authUser?.role === 'admin';
+  const accessHeader = String(req.headers['x-order-access'] || req.query.access || '').trim();
+  const hasSignedAccess = verifyOrderAccessToken(orderNumber, accessHeader);
+  const verifyParam = String(req.query.verify || '').trim().toLowerCase();
+  const verifyDigits = verifyParam.replace(/\D/g, '');
+  const phoneDigits = String(order.guestPhone || '').replace(/\D/g, '');
+  const matchesGuestVerify =
+    Boolean(verifyParam) &&
+    ((order.guestEmail && order.guestEmail.trim().toLowerCase() === verifyParam) ||
+      (verifyDigits.length >= 6 && phoneDigits.endsWith(verifyDigits)));
+
+  if (!isAdmin) {
+    if (order.userId !== null && order.userId !== undefined) {
+      if (!req.authUser || req.authUser.id !== order.userId) {
+        if (!matchesGuestVerify) {
+          return res.status(req.authUser ? 403 : 401).json({
+            success: false,
+            requiresAuth: true,
+            error: 'Please sign in to the account that placed this order to view order details.',
+          });
+        }
+      }
+    } else if (!hasSignedAccess && !matchesGuestVerify) {
+      return res.status(401).json({
+        success: false,
+        requiresGuestVerify: true,
+        error: 'Please enter the email or phone number used at checkout to view this order.',
+      });
+    }
+  }
+
+  const [items, history, shipRows, invRows, payRows, shipSettings] = await Promise.all([
     db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
     db
       .select()
@@ -1132,10 +1366,23 @@ router.get('/orders/:orderNumber', optionalAuth, async (req: AuthRequest, res) =
     db.select().from(shipments).where(eq(shipments.orderId, order.id)).limit(1),
     db.select().from(invoices).where(eq(invoices.orderId, order.id)).limit(1),
     db.select().from(payments).where(eq(payments.orderId, order.id)).orderBy(desc(payments.createdAt)).limit(1),
+    ensureDefaultShippingSettings(),
   ]);
+
+  const rawShipment = shipRows[0] || null;
+  const hasRealTracking = Boolean(rawShipment && rawShipment.trackingNumber && rawShipment.trackingNumber.trim());
+  const rawPay = payRows[0] || null;
+  const hasValidInvoice =
+    invRows[0] &&
+    (order.paymentStatus === 'Paid' ||
+      order.paymentStatus === 'COD Pending' ||
+      order.paymentMethod === 'Cash on Delivery (COD)') &&
+    order.orderStatus !== 'Cancelled' &&
+    order.orderStatus !== 'Pending Payment';
 
   return res.json({
     success: true,
+    orderAccessToken: createOrderAccessToken(order.orderNumber),
     order: {
       ...order,
       subtotal: Number(order.subtotal),
@@ -1148,10 +1395,31 @@ router.get('/orders/:orderNumber', optionalAuth, async (req: AuthRequest, res) =
         unitPriceSnapshot: Number(i.unitPriceSnapshot),
         lineTotal: Number(i.lineTotal),
       })),
-      history,
-      shipment: shipRows[0] || null,
-      invoice: invRows[0] || null,
-      payment: payRows[0] || null,
+      history: history.map((h) => ({
+        id: h.id,
+        orderId: h.orderId,
+        status: h.status,
+        note: sanitizeOrderHistoryNote(h.note),
+        location: h.location,
+        createdAt: h.createdAt,
+      })),
+      shipment: hasRealTracking ? rawShipment : null,
+      invoice: hasValidInvoice ? invRows[0] : null,
+      payment: rawPay
+        ? {
+            id: rawPay.id,
+            method: rawPay.method,
+            status: rawPay.status,
+            amount: Number(rawPay.amount),
+            currency: rawPay.currency,
+            createdAt: rawPay.createdAt,
+          }
+        : null,
+      returnsEligible: Boolean(
+        shipSettings.returnsEnabled &&
+          order.orderStatus === 'Delivered'
+      ),
+      returnPeriodDays: shipSettings.returnPeriodDays,
     },
   });
 });

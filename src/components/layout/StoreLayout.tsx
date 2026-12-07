@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowUp,
   ChevronDown,
   Facebook,
@@ -14,6 +15,7 @@ import {
   Phone,
   Plus,
   RotateCcw,
+  Search,
   ShoppingBag,
   ShoppingCart,
   Trash2,
@@ -40,6 +42,8 @@ import {
   NotificationBellControl,
 } from '../common/NotificationComponents';
 import { FreeShippingProgress } from '../common/FreeShippingProgress';
+import { SearchBar } from '../common/SearchBar';
+import { VariantSelectSheet } from '../products/VariantSelectSheet';
 
 const DesktopCategoriesDropdown: React.FC<{
   categories: { id: number; name: string; slug: string }[];
@@ -155,7 +159,10 @@ const DesktopCategoriesDropdown: React.FC<{
 export const StoreLayout: React.FC<{
   children: React.ReactNode;
   fullFooter?: boolean;
-}> = ({ children, fullFooter = false }) => {
+  hideMobileSearch?: boolean;
+  hideMobileBottomNav?: boolean;
+  headerVariant?: 'default' | 'product';
+}> = ({ children, fullFooter = false, hideMobileSearch, hideMobileBottomNav, headerVariant = 'default' }) => {
   const {
     user,
     cart,
@@ -172,10 +179,12 @@ export const StoreLayout: React.FC<{
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pdpSearchOpen, setPdpSearchOpen] = useState(false);
   const [openFooterAcc, setOpenFooterAcc] = useState<Record<string, boolean>>({});
   const [pastHero, setPastHero] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     const syncScrollState = () => {
@@ -241,14 +250,45 @@ export const StoreLayout: React.FC<{
   const marqueeDurationSec = Math.max(10, Math.min(80, Number(annCfg?.scrollSpeed || 28)));
   const marqueeDir = annCfg?.direction === 'right' ? 'reverse' : 'normal';
 
+  const isPdpHeader = headerVariant === 'product';
+  const showMobileSearch =
+    isPdpHeader
+      ? pdpSearchOpen
+      : hideMobileSearch !== undefined
+      ? !hideMobileSearch
+      : !['/checkout', '/login', '/register', '/otp-login', '/forgot-password', '/reset-password', '/cart'].includes(
+          location.pathname
+        ) && !location.pathname.startsWith('/order-confirmed/');
+
+  const shouldHideMobileBottomNav =
+    Boolean(hideMobileBottomNav) ||
+    location.pathname === '/checkout' ||
+    location.pathname.startsWith('/product/') ||
+    mobileSheetOpen ||
+    mobileMenuOpen ||
+    cartDrawerOpen;
+
   const renderHeaderContent = (isGlass = false) => (
     <div
-      className={`max-w-[1440px] mx-auto px-3 sm:px-8 ${
-        isGlass ? 'h-[62px] sm:h-[74px] sm:px-6' : 'h-[68px] sm:h-[88px]'
+      className={`max-w-[1440px] mx-auto px-2.5 sm:px-8 ${
+        isGlass ? 'h-[56px] sm:h-[74px] sm:px-6' : 'h-[56px] sm:h-[84px]'
       } flex items-center justify-between gap-2 sm:gap-6`}
     >
-      <div className="flex items-center gap-2 shrink-0 min-w-0">
-        <Link to="/" className="shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+        {isPdpHeader && (
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/sarees'))}
+            aria-label="Go back"
+            className="lg:hidden w-10 h-10 -ml-1 rounded-lg text-[#292020] hover:bg-[#FAEEE7] inline-flex items-center justify-center shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+        )}
+        <Link to="/" className="shrink-0 lg:hidden">
+          <AariniLogo size="sm" />
+        </Link>
+        <Link to="/" className="shrink-0 hidden lg:inline-flex">
           <AariniLogo size={isGlass ? 'lg' : 'xl'} />
         </Link>
       </div>
@@ -305,9 +345,21 @@ export const StoreLayout: React.FC<{
       </nav>
 
       {/* Right Utility Actions */}
-      <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+      <div className="flex items-center gap-0.5 sm:gap-3.5 shrink-0">
+        {isPdpHeader && (
+          <button
+            type="button"
+            onClick={() => setPdpSearchOpen((prev) => !prev)}
+            aria-label="Toggle product search"
+            className={`lg:hidden w-10 h-10 rounded-lg inline-flex items-center justify-center transition-colors ${
+              pdpSearchOpen ? 'bg-[#FAEEE7] text-[#800E30]' : 'text-[#3B232A] hover:bg-[#FAEEE7]'
+            }`}
+          >
+            {pdpSearchOpen ? <X className="w-5 h-5" /> : <Search className="w-5 h-5" strokeWidth={1.85} />}
+          </button>
+        )}
         <NotificationBellControl mode="desktop" />
-        <NotificationBellControl mode="mobile" />
+        {!isPdpHeader && <NotificationBellControl mode="mobile" />}
 
         <Link
           to="/wishlist"
@@ -325,12 +377,12 @@ export const StoreLayout: React.FC<{
         <button
           type="button"
           onClick={() => setCartDrawerOpen(true)}
-          className="hidden lg:inline-flex relative p-2 rounded-lg text-[#3B232A] hover:text-[#800E30] hover:bg-[#FAEEE7]/80 transition-colors"
+          className="inline-flex relative w-10 h-10 lg:w-auto lg:h-auto lg:p-2 items-center justify-center rounded-lg text-[#3B232A] hover:text-[#800E30] hover:bg-[#FAEEE7]/80 transition-colors"
           aria-label="Shopping cart"
         >
-          <ShoppingCart className="w-[24px] h-[24px]" strokeWidth={1.85} />
+          <ShoppingCart className="w-[21px] h-[21px] lg:w-[24px] lg:h-[24px]" strokeWidth={1.85} />
           {itemCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[20px] h-[20px] px-1 rounded-full bg-[#800E30] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+            <span className="absolute top-0.5 right-0.5 lg:-top-0.5 lg:-right-0.5 min-w-[17px] h-[17px] lg:min-w-[20px] lg:h-[20px] px-1 rounded-full bg-[#800E30] text-white text-[10px] lg:text-[10.5px] font-bold flex items-center justify-center tabular-nums shadow-xs">
               {itemCount}
             </span>
           )}
@@ -339,10 +391,10 @@ export const StoreLayout: React.FC<{
         <Link
           to={user ? '/account' : '/login'}
           aria-label={user ? 'My Account' : 'Sign In'}
-          className="inline-flex items-center gap-2 px-2.5 py-2 sm:px-4 sm:py-2 rounded-lg border border-[#DEC9C3] bg-white/90 text-[15px] font-semibold text-[#800E30] hover:bg-[#FAEEE7] hover:border-[#800E30] transition-colors whitespace-nowrap shrink-0 shadow-2xs"
+          className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-lg lg:border lg:border-[#DEC9C3] lg:bg-white/90 text-[15px] font-semibold text-[#3B232A] lg:text-[#800E30] hover:bg-[#FAEEE7] lg:hover:border-[#800E30] transition-colors whitespace-nowrap shrink-0 lg:shadow-2xs"
         >
-          <UserIcon className="w-5 h-5" strokeWidth={1.85} />
-          <span className="hidden sm:inline">{user ? user.fullName.split(' ')[0] : 'Sign In'}</span>
+          <UserIcon className="w-[21px] h-[21px] lg:w-5 lg:h-5" strokeWidth={1.85} />
+          <span className="hidden lg:inline">{user ? user.fullName.split(' ')[0] : 'Sign In'}</span>
         </Link>
       </div>
     </div>
@@ -353,9 +405,7 @@ export const StoreLayout: React.FC<{
       className="min-h-screen flex flex-col bg-[#FFF9F6] text-[#2D181E] overflow-x-clip"
       style={
         {
-          '--mobile-announcement-offset': showAnnouncement
-            ? 'calc(30px + env(safe-area-inset-top))'
-            : '0px',
+          '--mobile-announcement-offset': '56px',
         } as React.CSSProperties
       }
     >
@@ -433,52 +483,52 @@ export const StoreLayout: React.FC<{
         </div>
       )}
 
-      {/* Mobile Fixed Seamless Marquee Announcement Bar + Flow Spacer */}
+      {/* Mobile Compact Announcement Bar */}
       {showAnnouncement && (
-        <>
-          <div
-            data-mobile-announcement="true"
-            className="lg:hidden fixed top-0 inset-x-0 z-40 bg-[#650B26] text-[#F8E7E3] border-b border-[#800E30]/50 shadow-xs no-print"
-            style={{ paddingTop: 'env(safe-area-inset-top)' }}
-          >
-            <div className="h-[30px] w-full flex items-center overflow-hidden">
-              {annCfg?.mobileMode === 'static' ? (
-                <div className="w-full px-3 text-[11.5px] font-medium truncate text-center">
+        <div
+          data-mobile-announcement="true"
+          className="lg:hidden bg-[#650B26] text-[#F8E7E3] border-b border-[#800E30]/50 no-print"
+          style={{ paddingTop: 'env(safe-area-inset-top)' }}
+        >
+          <div className="h-[28px] w-full flex items-center overflow-hidden">
+            {annCfg?.mobileMode === 'static' ? (
+              <div className="w-full px-3 text-[11px] font-medium truncate text-center">
+                {annCombinedText}
+              </div>
+            ) : (
+              <div
+                className="aarini-marquee-track text-[11.5px] font-medium tracking-wide"
+                style={{
+                  animationDuration: `${marqueeDurationSec}s`,
+                  animationDirection: marqueeDir,
+                }}
+              >
+                <span className="inline-flex items-center whitespace-nowrap px-5 shrink-0">
                   {annCombinedText}
-                </div>
-              ) : (
-                <div
-                  className="aarini-marquee-track text-[12px] font-medium tracking-wide"
-                  style={{
-                    animationDuration: `${marqueeDurationSec}s`,
-                    animationDirection: marqueeDir,
-                  }}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="aarini-marquee-duplicate inline-flex items-center whitespace-nowrap px-5 shrink-0"
                 >
-                  <span className="inline-flex items-center whitespace-nowrap px-5 shrink-0">
-                    {annCombinedText}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="aarini-marquee-duplicate inline-flex items-center whitespace-nowrap px-5 shrink-0"
-                  >
-                    {annCombinedText}
-                  </span>
-                </div>
-              )}
-            </div>
+                  {annCombinedText}
+                </span>
+              </div>
+            )}
           </div>
-          <div
-            className="lg:hidden shrink-0 no-print"
-            style={{ height: 'calc(30px + env(safe-area-inset-top))' }}
-            aria-hidden="true"
-          />
-        </>
+        </div>
       )}
 
-      {/* Initial Static Top Header (scrolls naturally with announcement & hero banner) */}
-      <header className="relative z-40 bg-[#FFFDFB] border-b border-[#EBD9CF] no-print">
+      {/* Sticky Compact Mobile Header + Desktop Static Top Header */}
+      <header className="sticky top-0 lg:relative z-40 bg-[#FFFDFB]/98 backdrop-blur-md border-b border-[#EBD9CF] no-print">
         {renderHeaderContent(false)}
       </header>
+
+      {/* Mobile Full-Width Search Bar immediately below header */}
+      {showMobileSearch && (
+        <div className="lg:hidden bg-[#FCF7F2] border-b border-[#EFE3DB] px-3 py-2 no-print relative z-35">
+          <SearchBar />
+        </div>
+      )}
 
       {/* Scroll-Activated Luxury Glassmorphism Sticky Navbar (after hero banner) */}
       <AnimatePresence>
@@ -506,15 +556,21 @@ export const StoreLayout: React.FC<{
       <main className="flex-1">{children}</main>
 
       {/* Compact High-Contrast Footer */}
-      <footer className="bg-gradient-to-b from-[#6F0D2A] to-[#4A0619] text-[#F8E7E3] relative overflow-hidden mt-8 sm:mt-10 no-print">
-        <div className="absolute right-0 bottom-0 opacity-18 pointer-events-none">
+      <footer className="bg-gradient-to-b from-[#6F0D2A] to-[#4A0619] text-[#F8E7E3] relative overflow-hidden mt-4 sm:mt-8 no-print">
+        <div className="hidden lg:block absolute right-0 bottom-0 opacity-18 pointer-events-none">
           <CornerLotusArt className="w-56 h-56" color="#F6E1B7" />
         </div>
-        <div className="absolute -left-10 top-4 opacity-12 pointer-events-none">
+        <div className="hidden lg:block absolute -left-10 top-4 opacity-12 pointer-events-none">
           <CornerLotusArt className="w-40 h-40" color="#F6E1B7" />
         </div>
 
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 pt-6 sm:pt-9 pb-[calc(6.2rem+env(safe-area-inset-bottom))] lg:pb-5 relative">
+        <div
+          className={`max-w-[1440px] mx-auto px-3.5 sm:px-8 pt-5 sm:pt-9 lg:pb-5 relative ${
+            shouldHideMobileBottomNav
+              ? 'pb-[calc(5.2rem+env(safe-area-inset-bottom))]'
+              : 'pb-[calc(4.6rem+env(safe-area-inset-bottom))]'
+          }`}
+        >
           {fullFooter && (
             <>
               {/* Desktop Multi-Column Footer (preserved) */}
@@ -645,22 +701,19 @@ export const StoreLayout: React.FC<{
               </div>
 
               {/* Compact Mobile Accordion Footer (collapsed by default) */}
-              <div className="lg:hidden space-y-3 pb-4 border-b border-white/15">
-                <div className="space-y-2.5 pb-2">
-                  <AariniLogo variant="dark" size="lg" subtitle={settings.tagline} />
-                  <p className="text-[13px] text-[#F8E7E3]/90 leading-snug line-clamp-2">
-                    {settings.storyBody}
-                  </p>
-                  <div className="flex items-center gap-2.5 pt-0.5">
+              <div className="lg:hidden space-y-2 pb-3 border-b border-white/15">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <AariniLogo variant="dark" size="sm" />
+                  <div className="flex items-center gap-2 shrink-0">
                     {hasInstagram && (
                       <a
                         href={instagramHref!}
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label="Instagram"
-                        className="w-9 h-9 rounded-full bg-white/12 border border-white/25 text-[#F6E1B7] flex items-center justify-center"
+                        className="w-8 h-8 rounded-full bg-white/12 border border-white/25 text-[#F6E1B7] flex items-center justify-center"
                       >
-                        <Instagram className="w-4 h-4" />
+                        <Instagram className="w-3.5 h-3.5" />
                       </a>
                     )}
                     {hasFacebook && (
@@ -669,9 +722,9 @@ export const StoreLayout: React.FC<{
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label="Facebook"
-                        className="w-9 h-9 rounded-full bg-white/12 border border-white/25 text-[#F6E1B7] flex items-center justify-center"
+                        className="w-8 h-8 rounded-full bg-white/12 border border-white/25 text-[#F6E1B7] flex items-center justify-center"
                       >
-                        <Facebook className="w-4 h-4" />
+                        <Facebook className="w-3.5 h-3.5" />
                       </a>
                     )}
                     {hasYoutube && (
@@ -680,9 +733,9 @@ export const StoreLayout: React.FC<{
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label="YouTube"
-                        className="w-9 h-9 rounded-full bg-white/12 border border-white/25 text-[#F6E1B7] flex items-center justify-center"
+                        className="w-8 h-8 rounded-full bg-white/12 border border-white/25 text-[#F6E1B7] flex items-center justify-center"
                       >
-                        <Youtube className="w-4 h-4" />
+                        <Youtube className="w-3.5 h-3.5" />
                       </a>
                     )}
                   </div>
@@ -1036,22 +1089,28 @@ export const StoreLayout: React.FC<{
         )}
       </AnimatePresence>
 
-      {/* Floating Bottom-Right Actions (hidden on checkout and when sheets/drawers open; stacked above mobile bottom nav) */}
+      {/* Floating Bottom-Right Actions (hidden on checkout/product detail on mobile & when drawers open) */}
       {location.pathname !== '/checkout' &&
         !mobileSheetOpen &&
         !mobileMenuOpen &&
         !cartDrawerOpen &&
         (showBackToTop || whatsappHref) && (
-        <div className="fixed bottom-[calc(5.8rem+env(safe-area-inset-bottom))] lg:bottom-5 right-3.5 sm:right-5 z-40 flex flex-col items-end gap-2.5 no-print">
+        <div
+          className={`fixed right-3.5 sm:right-5 z-35 flex flex-col items-end gap-2 no-print ${
+            location.pathname.startsWith('/product/')
+              ? 'bottom-[calc(4.8rem+env(safe-area-inset-bottom))] lg:bottom-5'
+              : 'bottom-[calc(4.6rem+env(safe-area-inset-bottom))] lg:bottom-5'
+          }`}
+        >
           {showBackToTop && (
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
               aria-label="Back to top"
               title="Back to top"
-              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/95 hover:bg-[#FAEEE7] text-[#800E30] border border-[#DEC9C3] shadow-lg flex items-center justify-center hover:-translate-y-0.5 transition-all"
+              className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-white/95 hover:bg-[#FAEEE7] text-[#800E30] border border-[#DEC9C3] shadow-lg flex items-center justify-center hover:-translate-y-0.5 transition-all"
             >
-              <ArrowUp className="w-5 h-5" strokeWidth={2.1} />
+              <ArrowUp className="w-4.5 h-4.5 sm:w-5 sm:h-5" strokeWidth={2.1} />
             </button>
           )}
           {whatsappHref && (
@@ -1065,78 +1124,61 @@ export const StoreLayout: React.FC<{
                 rel="noopener noreferrer"
                 aria-label="Chat on WhatsApp"
                 title="Need help? Chat with us."
-                className="w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-full bg-[#1E9E52] hover:bg-[#178443] text-white shadow-[0_6px_20px_rgba(25,130,68,0.34)] flex items-center justify-center hover:-translate-y-0.5 hover:scale-105 transition-all"
+                className="w-11 h-11 sm:w-[52px] sm:h-[52px] rounded-full bg-[#1E9E52] hover:bg-[#178443] text-white shadow-[0_6px_20px_rgba(25,130,68,0.34)] flex items-center justify-center hover:-translate-y-0.5 hover:scale-105 transition-all"
               >
-                <WhatsAppIcon className="w-6 h-6 sm:w-[26px] sm:h-[26px]" />
+                <WhatsAppIcon className="w-5.5 h-5.5 sm:w-[26px] sm:h-[26px]" />
               </a>
             </div>
           )}
         </div>
       )}
 
-      {/* Mobile Glassmorphism Floating Bottom Navigation (hidden on checkout & when full-screen sheets/drawers open) */}
-      {location.pathname !== '/checkout' && !mobileSheetOpen && !mobileMenuOpen && !cartDrawerOpen && (
+      {/* Clean 5-Item Mobile Bottom Navigation (Home, Categories, Wishlist, Cart, Account) */}
+      {!shouldHideMobileBottomNav && (
         <nav
           aria-label="Mobile bottom navigation"
           data-mobile-bottom-nav="true"
-          className="lg:hidden fixed inset-x-3 sm:inset-x-5 z-40 no-print"
-          style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/98 backdrop-blur-md border-t border-[#EBD9CF] shadow-[0_-4px_18px_rgba(85,35,25,0.08)] no-print"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
-        <div
-          className="rounded-[24px] border border-[#E6CFC2]/80 shadow-[0_10px_28px_rgba(90,35,25,0.14)] overflow-visible"
-          style={{
-            background:
-              'linear-gradient(105deg, rgba(255,252,248,0.88) 0%, rgba(252,244,235,0.86) 52%, rgba(250,238,231,0.90) 100%)',
-            backdropFilter: 'blur(20px) saturate(160%)',
-            WebkitBackdropFilter: 'blur(20px) saturate(160%)',
-          }}
-        >
-          <div className="grid grid-cols-5 items-center h-[64px] px-1 relative">
+          <div className="grid grid-cols-5 items-center h-[58px]">
             <Link
               to="/"
-              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition-colors ${
+              className={`flex flex-col items-center justify-center gap-1 h-full transition-colors ${
                 location.pathname === '/'
                   ? 'text-[#800E30] font-semibold'
                   : 'text-[#4B3138] hover:text-[#800E30]'
               }`}
             >
-              <Home className="w-[22px] h-[22px]" strokeWidth={location.pathname === '/' ? 2.15 : 1.85} />
-              <span className="text-[11px] leading-none">Home</span>
+              <Home className="w-[21px] h-[21px]" strokeWidth={location.pathname === '/' ? 2.2 : 1.8} />
+              <span className="text-[11px] font-medium leading-none">Home</span>
             </Link>
 
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition-colors ${
-                location.pathname.startsWith('/category') || mobileMenuOpen
+              className={`flex flex-col items-center justify-center gap-1 h-full transition-colors ${
+                location.pathname.startsWith('/category') ||
+                location.pathname === '/sarees' ||
+                mobileMenuOpen
                   ? 'text-[#800E30] font-semibold'
                   : 'text-[#4B3138] hover:text-[#800E30]'
               }`}
             >
               <LayoutGrid
-                className="w-[22px] h-[22px]"
-                strokeWidth={location.pathname.startsWith('/category') ? 2.15 : 1.85}
+                className="w-[21px] h-[21px]"
+                strokeWidth={
+                  location.pathname.startsWith('/category') || location.pathname === '/sarees'
+                    ? 2.2
+                    : 1.8
+                }
               />
-              <span className="text-[11px] leading-none">Categories</span>
+              <span className="text-[11px] font-medium leading-none">Categories</span>
             </button>
-
-            <div className="flex items-center justify-center">
-              <Link
-                to="/sarees"
-                aria-label="Explore All Sarees"
-                className="-mt-6 w-[56px] h-[56px] rounded-full bg-gradient-to-b from-[#9B153D] via-[#800E30] to-[#5E0922] border-[2.5px] border-[#FCF5ED] ring-1 ring-[#D4A15A]/45 shadow-[0_8px_22px_rgba(128,14,48,0.34)] flex items-center justify-center hover:scale-105 transition-transform p-2"
-              >
-                <img
-                  src="/assets/brand/keerthana-logo.png"
-                  alt="Keerthana Collections"
-                  className="w-full h-full object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
-                />
-              </Link>
-            </div>
 
             <Link
               to="/wishlist"
-              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition-colors ${
+              className={`flex flex-col items-center justify-center gap-1 h-full transition-colors ${
                 location.pathname.startsWith('/wishlist')
                   ? 'text-[#800E30] font-semibold'
                   : 'text-[#4B3138] hover:text-[#800E30]'
@@ -1144,43 +1186,64 @@ export const StoreLayout: React.FC<{
             >
               <span className="relative inline-flex">
                 <Heart
-                  className="w-[22px] h-[22px]"
-                  strokeWidth={location.pathname.startsWith('/wishlist') ? 2.15 : 1.85}
+                  className="w-[21px] h-[21px]"
+                  strokeWidth={location.pathname.startsWith('/wishlist') ? 2.2 : 1.8}
                 />
                 {wishlistIds.size > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C94461] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#C94461] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {wishlistIds.size}
                   </span>
                 )}
               </span>
-              <span className="text-[11px] leading-none">Wishlist</span>
+              <span className="text-[11px] font-medium leading-none">Wishlist</span>
             </Link>
 
-            <button
-              type="button"
-              onClick={() => setCartDrawerOpen(true)}
-              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition-colors ${
-                location.pathname.startsWith('/cart') || cartDrawerOpen
+            <Link
+              to="/cart"
+              className={`flex flex-col items-center justify-center gap-1 h-full transition-colors ${
+                location.pathname.startsWith('/cart')
                   ? 'text-[#800E30] font-semibold'
                   : 'text-[#4B3138] hover:text-[#800E30]'
               }`}
             >
               <span className="relative inline-flex">
-                <ShoppingBag className="w-[22px] h-[22px]" strokeWidth={1.85} />
+                <ShoppingCart
+                  className="w-[21px] h-[21px]"
+                  strokeWidth={location.pathname.startsWith('/cart') ? 2.2 : 1.8}
+                />
                 {itemCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#800E30] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#800E30] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {itemCount}
                   </span>
                 )}
               </span>
-              <span className="text-[11px] leading-none">Cart</span>
-            </button>
+              <span className="text-[11px] font-medium leading-none">Cart</span>
+            </Link>
+
+            <Link
+              to={user ? '/account' : '/login'}
+              className={`flex flex-col items-center justify-center gap-1 h-full transition-colors ${
+                location.pathname.startsWith('/account') || location.pathname === '/login'
+                  ? 'text-[#800E30] font-semibold'
+                  : 'text-[#4B3138] hover:text-[#800E30]'
+              }`}
+            >
+              <UserIcon
+                className="w-[21px] h-[21px]"
+                strokeWidth={
+                  location.pathname.startsWith('/account') || location.pathname === '/login'
+                    ? 2.2
+                    : 1.8
+                }
+              />
+              <span className="text-[11px] font-medium leading-none">Account</span>
+            </Link>
           </div>
-        </div>
-      </nav>
+        </nav>
       )}
 
-      {/* Global Glassmorphism Toast Stack & Admin Announcement Popup */}
+      {/* Global Variant Selection Sheet, Toasts & Admin Announcement Popup */}
+      <VariantSelectSheet />
       <GlassToastStack />
       <AnnouncementPopupModal />
     </div>

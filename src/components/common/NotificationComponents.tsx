@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -132,9 +133,11 @@ export const NotificationBellControl: React.FC<{
   const renderPanelContent = (isMobileSheet: boolean) => (
     <div className="flex flex-col max-h-full min-h-0">
       {/* Header */}
-      <div className="px-4 py-3.5 border-b border-[#EBD9CF]/85 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-4 py-3 border-b border-[#EBD9CF]/85 flex items-center justify-between gap-2 shrink-0 bg-[#FFFDFB]">
         <div className="flex items-center gap-2">
-          <span className="font-serif text-base sm:text-lg font-bold text-[#800E30]">Notifications</span>
+          <span className="text-[16px] lg:font-serif lg:text-lg font-semibold lg:font-bold text-[#800E30]">
+            Notifications
+          </span>
           {user && unreadNotificationCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-[#800E30] text-white text-[11px] font-bold tabular-nums">
               {unreadNotificationCount} unread
@@ -147,7 +150,7 @@ export const NotificationBellControl: React.FC<{
             <button
               type="button"
               onClick={() => void markAllNotificationsRead()}
-              className="text-[11.5px] font-semibold text-[#800E30] hover:underline inline-flex items-center gap-1"
+              className="text-[12px] font-semibold text-[#800E30] hover:underline inline-flex items-center gap-1"
             >
               <CheckCheck className="w-3.5 h-3.5" /> Mark all read
             </button>
@@ -157,9 +160,9 @@ export const NotificationBellControl: React.FC<{
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Close notifications"
-              className="w-8 h-8 rounded-full bg-[#FAEEE7] text-[#800E30] flex items-center justify-center"
+              className="w-9 h-9 rounded-full bg-[#FAEEE7] border border-[#E5D1BA] text-[#800E30] flex items-center justify-center shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4.5 h-4.5" />
             </button>
           )}
         </div>
@@ -269,6 +272,35 @@ export const NotificationBellControl: React.FC<{
   );
 
   if (mode === 'mobile') {
+    const mobileModal =
+      open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Notifications"
+              data-mobile-notif-sheet="true"
+              className="lg:hidden fixed inset-0 z-[70] flex flex-col justify-end no-print"
+            >
+              <div
+                onClick={() => setOpen(false)}
+                className="fixed inset-0 bg-black/45 transition-opacity"
+                aria-hidden="true"
+              />
+              <motion.div
+                initial={{ y: 28, opacity: 0.9 }}
+                animate={{ y: 0, opacity: 1 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
+                className="relative w-full max-h-[82dvh] rounded-t-[20px] border-t border-[#E5D1BA] bg-[#FFFDFB] shadow-[0_-12px_36px_rgba(70,25,30,0.22)] flex flex-col overflow-hidden z-10"
+              >
+                <div className="w-10 h-1 rounded-full bg-[#D8BFA9] mx-auto mt-2.5 shrink-0" />
+                {renderPanelContent(true)}
+              </motion.div>
+            </div>,
+            document.body
+          )
+        : null;
+
     return (
       <>
         <button
@@ -277,56 +309,19 @@ export const NotificationBellControl: React.FC<{
           onClick={() => setOpen(true)}
           aria-label="Notifications"
           aria-expanded={open}
-          className="lg:hidden relative p-2 rounded-lg border border-[#E5D1BA]/80 bg-white/90 text-[#800E30] hover:bg-[#FAEEE7] transition-colors"
+          className="lg:hidden relative w-10 h-10 flex items-center justify-center rounded-lg text-[#3B232A] hover:text-[#800E30] hover:bg-[#FAEEE7]/80 transition-colors"
         >
-          <Bell className="w-5 h-5" strokeWidth={1.85} />
+          <Bell className="w-[21px] h-[21px]" strokeWidth={1.85} />
           {unreadNotificationCount > 0 && (
             <span
               data-notif-badge="true"
-              className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C94461] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs"
+              className="absolute top-0.5 right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#C94461] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs"
             >
               {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
             </span>
           )}
         </button>
-
-        <AnimatePresence>
-          {open && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Notifications"
-              data-mobile-notif-sheet="true"
-              className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end"
-            >
-              <motion.button
-                type="button"
-                aria-label="Close notifications sheet"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setOpen(false)}
-                className="absolute inset-0 bg-[#2B151B]/45 backdrop-blur-[3px]"
-              />
-              <motion.div
-                initial={{ y: '100%' }}
-                animate={{ y: 0 }}
-                exit={{ y: '100%' }}
-                transition={{ duration: 0.22, ease: 'easeOut' }}
-                className="relative w-full max-h-[84dvh] rounded-t-[24px] border-t border-[#E5D1BA] shadow-[0_-12px_36px_rgba(70,25,30,0.22)] flex flex-col overflow-hidden"
-                style={{
-                  background:
-                    'linear-gradient(155deg, rgba(255,252,248,0.96) 0%, rgba(252,244,235,0.95) 60%, rgba(250,238,231,0.96) 100%)',
-                  backdropFilter: 'blur(20px)',
-                  WebkitBackdropFilter: 'blur(20px)',
-                }}
-              >
-                <div className="w-10 h-1 rounded-full bg-[#D8BFA9] mx-auto mt-2.5 shrink-0" />
-                {renderPanelContent(true)}
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+        {mobileModal}
       </>
     );
   }
@@ -407,56 +402,57 @@ export const GlassToastStack: React.FC = () => {
     }
   };
 
+  const containerBottomClass =
+    location.pathname.startsWith('/product/') || location.pathname === '/checkout'
+      ? 'bottom-[calc(4.6rem+env(safe-area-inset-bottom))]'
+      : 'bottom-[calc(4.25rem+env(safe-area-inset-bottom))]';
+
   return (
     <div
       aria-live="polite"
       aria-atomic="false"
       data-toast-stack="true"
-      className="fixed top-[calc(6.4rem+env(safe-area-inset-top))] lg:top-24 right-3.5 sm:right-5 z-50 flex flex-col gap-2.5 w-[min(92vw,375px)] pointer-events-none no-print"
+      className={`fixed ${containerBottomClass} inset-x-3 lg:inset-x-auto lg:bottom-auto lg:top-24 lg:right-5 z-[60] flex flex-col gap-2 lg:w-[375px] pointer-events-none no-print`}
     >
-      <AnimatePresence>
+      <AnimatePresence initial={false}>
         {toasts.map((t) => (
           <motion.div
             key={t.id}
             role={t.type === 'error' ? 'alert' : 'status'}
-            initial={{ opacity: 0, x: 24, scale: 0.97 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 24, scale: 0.97 }}
-            transition={{ duration: 0.2 }}
-            className={`pointer-events-auto relative rounded-2xl border ${borderFor(
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
+            className={`pointer-events-auto relative rounded-xl border ${borderFor(
               t.type
-            )} shadow-[0_14px_34px_rgba(70,25,30,0.18)] overflow-hidden`}
-            style={{
-              background:
-                'linear-gradient(135deg, rgba(255,252,248,0.92) 0%, rgba(252,244,235,0.90) 60%, rgba(250,238,231,0.92) 100%)',
-              backdropFilter: 'blur(18px) saturate(165%)',
-              WebkitBackdropFilter: 'blur(18px) saturate(165%)',
-            }}
+            )} bg-white lg:bg-[#FFFDFB]/95 shadow-[0_8px_24px_rgba(45,24,30,0.16)] overflow-hidden`}
           >
-            <div className="px-3.5 py-3 flex items-start gap-2.5">
-              <span className="mt-0.5 shrink-0">{iconFor(t.type)}</span>
+            <div className="px-3 py-2.5 flex items-center gap-2.5">
+              <span className="shrink-0">{iconFor(t.type)}</span>
               <div className="flex-1 min-w-0">
                 {t.title && (
-                  <div className="text-xs font-bold text-[#800E30] leading-tight">{t.title}</div>
+                  <div className="text-[12.5px] font-semibold text-[#292020] leading-tight truncate">
+                    {t.title}
+                  </div>
                 )}
-                <div className="text-xs text-[#3B232A] leading-snug mt-0.5">{t.message}</div>
-                {t.actionUrl && (
-                  <button
-                    type="button"
-                    onClick={() => handleToastAction(t)}
-                    className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#800E30]/10 hover:bg-[#800E30]/18 text-[11px] font-semibold text-[#800E30] transition-colors"
-                  >
-                    <span>{t.actionLabel || 'View'}</span>
-                  </button>
-                )}
+                <div className="text-[12px] text-[#5B4048] leading-snug line-clamp-2">{t.message}</div>
               </div>
+              {t.actionUrl && (
+                <button
+                  type="button"
+                  onClick={() => handleToastAction(t)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#800E30] hover:bg-[#650B26] text-[11.5px] font-semibold text-white shrink-0 transition-colors"
+                >
+                  {t.actionLabel || 'View'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => dismissToast(t.id)}
                 aria-label="Dismiss notification"
-                className="p-1 rounded-full text-[#75645E] hover:text-[#800E30] hover:bg-white/70 shrink-0"
+                className="w-8 h-8 rounded-lg bg-[#F7EFEA] text-[#5B4048] hover:text-[#800E30] hover:bg-[#FAEEE7] flex items-center justify-center shrink-0 transition-colors"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
             {t.durationMs > 0 && (
@@ -465,7 +461,7 @@ export const GlassToastStack: React.FC = () => {
                 animate={{ scaleX: 0 }}
                 transition={{ duration: t.durationMs / 1000, ease: 'linear' }}
                 style={{ transformOrigin: 'left' }}
-                className="h-[2.5px] w-full bg-gradient-to-r from-[#800E30] via-[#C94461] to-[#D4A15A] motion-reduce:hidden"
+                className="hidden lg:block h-[2px] w-full bg-gradient-to-r from-[#800E30] via-[#C94461] to-[#D4A15A] motion-reduce:hidden"
               />
             )}
           </motion.div>

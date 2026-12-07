@@ -1112,7 +1112,7 @@ router.patch('/orders/:id/status', async (req: AuthRequest, res) => {
         await db.insert(shipments).values({
           orderId: id,
           carrier: carrier || 'Keerthana Express Logistics',
-          trackingNumber: trackingNumber || `AAR${Date.now().toString().slice(-8)}`,
+          trackingNumber: trackingNumber || '',
           currentLocation: location,
           status,
         });

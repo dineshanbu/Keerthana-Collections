@@ -218,7 +218,7 @@ export const AariniLogo: React.FC<{
       </div>
       <div className="leading-none">
         <div
-          className={`font-serif font-bold tracking-tight whitespace-nowrap ${textCls} ${
+          className={`brand-logo-text font-serif font-bold tracking-tight whitespace-nowrap ${textCls} ${
             isDark ? 'text-white' : 'text-[#800E30]'
           }`}
         >
@@ -444,7 +444,7 @@ export const PageBanner: React.FC<{
 
 export const TrustIndicatorsBar: React.FC<{
   freeShippingThreshold?: number;
-  variant?: 'strip' | 'cards' | 'hero';
+  variant?: 'strip' | 'cards' | 'hero' | 'compact';
 }> = ({ freeShippingThreshold = 2500, variant = 'cards' }) => {
   const items = [
     {
@@ -507,6 +507,27 @@ export const TrustIndicatorsBar: React.FC<{
     );
   }
 
+  if (variant === 'compact') {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+        {items.map((item) => (
+          <div
+            key={item.title}
+            className="rounded-lg bg-[#FFFDFB] border border-[#EBD9CF] px-2.5 py-2 flex items-center gap-2"
+          >
+            <span className="shrink-0 w-7 h-7 rounded-full bg-[#FAEEE7] flex items-center justify-center [&>svg]:w-4 [&>svg]:h-4">
+              {item.icon}
+            </span>
+            <div className="min-w-0">
+              <div className="text-[12px] font-semibold text-[#292020] leading-tight truncate">{item.title}</div>
+              <div className="text-[11px] text-[#75645E] leading-tight truncate">{item.desc}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
       {items.map((item) => (
@@ -535,7 +556,15 @@ export const SareeImage: React.FC<{
   className?: string;
   style?: React.CSSProperties;
   emptyPlaceholder?: boolean;
-}> = ({ src, alt, className = 'w-full h-full object-cover', style, emptyPlaceholder = false }) => {
+  priority?: boolean;
+}> = ({
+  src,
+  alt,
+  className = 'w-full h-full object-cover',
+  style,
+  emptyPlaceholder = false,
+  priority = false,
+}) => {
   const [errored, setErrored] = useState(false);
 
   if (emptyPlaceholder || !src || errored) {
@@ -555,7 +584,8 @@ export const SareeImage: React.FC<{
       onError={() => setErrored(true)}
       className={className}
       style={style}
-      loading="lazy"
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
     />
   );
 };

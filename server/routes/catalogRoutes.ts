@@ -29,7 +29,9 @@ import {
   getDynamicAttributeGroupsWithValues,
   resolveEffectiveCategoryAttributes,
 } from '../services/catalogConfigService.ts';
-import { ensureDefaultShippingSettings } from '../services/shippingService.ts';
+import { ensureDefaultShippingSettings, getActiveShippingZones } from '../services/shippingService.ts';
+import { getIndianStateFromPincode, getSuggestedCityFromPincode } from '../utils/addressUtils.ts';
+import { computeFairProductRating, getProductStatsMap } from '../utils/productStats.ts';
 import { getRazorpayConfig } from '../services/razorpayService.ts';
 import { notifyAdmin, notifyCustomer } from '../services/notificationService.ts';
 import { queueTemplateEmail } from '../services/emailService.ts';
@@ -41,37 +43,6 @@ const router = Router();
  * each contributing customer's approved reviews count once (via their mean rating),
  * preventing any single customer from skewing overall average.
  */
-function computeFairProductRating(approvedRows: { id: number; userId: number | null; rating: number }[]) {
-  const distribution: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-  const byCustomer = new Map<string, { sum: number; count: number }>();
-
-  for (const r of approvedRows) {
-    if (r.rating >= 1 && r.rating <= 5) {
-      distribution[r.rating] = (distribution[r.rating] || 0) + 1;
-    }
-    const key = r.userId ? `u:${r.userId}` : `a:${r.id}`;
-    const cur = byCustomer.get(key) || { sum: 0, count: 0 };
-    cur.sum += r.rating;
-    cur.count += 1;
-    byCustomer.set(key, cur);
-  }
-
-  let customerAvgSum = 0;
-  for (const c of byCustomer.values()) {
-    customerAvgSum += c.sum / c.count;
-  }
-
-  const averageRating =
-    byCustomer.size > 0 ? Number((customerAvgSum / byCustomer.size).toFixed(1)) : 0;
-
-  return {
-    averageRating,
-    totalApproved: approvedRows.length,
-    contributingCustomers: byCustomer.size,
-    distribution,
-  };
-}
-
 function isAdminPreviewRequest(req: AuthRequest): boolean {
   return (
     req.query.previewDraft === '1' &&
@@ -388,14 +359,21 @@ router.get('/products', optionalAuth, async (req: AuthRequest, res) => {
     const slice = filtered.slice((page - 1) * limit, page * limit);
     const ids = slice.map((p) => p.id);
 
-    const imgs =
+    const [imgs, pVarRows, statsMap] =
       ids.length > 0
-        ? await db
-            .select()
-            .from(productImages)
-            .where(inArray(productImages.productId, ids))
-            .orderBy(asc(productImages.sortOrder))
-        : [];
+        ? await Promise.all([
+            db
+              .select()
+              .from(productImages)
+              .where(inArray(productImages.productId, ids))
+              .orderBy(asc(productImages.sortOrder)),
+            db
+              .select()
+              .from(productVariants)
+              .where(inArray(productVariants.productId, ids)),
+            getProductStatsMap(ids),
+          ])
+        : [[], [], new Map()];
 
     const imgMap = new Map<number, (typeof productImages.$inferSelect)[]>();
     for (const i of imgs) {
@@ -403,11 +381,23 @@ router.get('/products', optionalAuth, async (req: AuthRequest, res) => {
       arr.push(i);
       imgMap.set(i.productId, arr);
     }
+    const varMap = new Map<number, (typeof productVariants.$inferSelect)[]>();
+    for (const v of pVarRows) {
+      const arr = varMap.get(v.productId) || [];
+      arr.push(v);
+      varMap.set(v.productId, arr);
+    }
 
     const items = slice.map((p) => {
       const pImgs = imgMap.get(p.id) || [];
+      const pVars = (varMap.get(p.id) || []).map((v) => ({
+        ...v,
+        priceDelta: Number(v.priceDelta),
+      }));
       const rev = revMap.get(p.id);
+      const stats = statsMap.get(p.id);
       const cat = p.categoryId ? catById.get(p.categoryId) : null;
+      const totalApprovedReviews = stats?.totalApprovedReviews ?? rev?.count ?? 0;
       return {
         ...p,
         regularPrice: Number(p.regularPrice),
@@ -416,9 +406,12 @@ router.get('/products', optionalAuth, async (req: AuthRequest, res) => {
         categoryName: cat?.name || null,
         categorySlug: cat?.slug || null,
         images: pImgs,
+        variants: pVars,
         primaryImage: pImgs[0]?.imageUrl || null,
-        averageRating: rev?.averageRating || 0,
-        reviewCount: rev?.count || 0,
+        averageRating: stats?.averageRating ?? rev?.averageRating ?? 0,
+        reviewCount: totalApprovedReviews,
+        totalApprovedReviews,
+        totalPurchasingCustomers: stats?.totalPurchasingCustomers ?? 0,
       };
     });
 
@@ -511,28 +504,71 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
     const fair = computeFairProductRating(approvedReviews);
 
     const groupNameById = new Map(attrGrpRows.map((g) => [g.id, { name: g.name, slug: g.slug }]));
-    const attributes = prodAttrRows.map((pa) => ({
-      groupId: pa.groupId,
-      groupName: groupNameById.get(pa.groupId)?.name || 'Attribute',
-      groupSlug: groupNameById.get(pa.groupId)?.slug || '',
-      valueId: pa.valueId,
-      valueText: pa.valueText,
-    }));
+    const seenAttrKeys = new Set<string>();
+    const attributes: { groupId: number; groupName: string; groupSlug: string; valueId: number | null; valueText: string }[] = [];
+    for (const pa of prodAttrRows) {
+      const grp = groupNameById.get(pa.groupId);
+      const groupName = grp?.name || 'Attribute';
+      const val = String(pa.valueText || '').trim();
+      if (!val) continue;
+      const dedupKey = `${groupName.trim().toLowerCase()}::${val.toLowerCase()}`;
+      if (seenAttrKeys.has(dedupKey)) continue;
+      seenAttrKeys.add(dedupKey);
+      attributes.push({
+        groupId: pa.groupId,
+        groupName,
+        groupSlug: grp?.slug || '',
+        valueId: pa.valueId,
+        valueText: val,
+      });
+    }
 
-    const relatedCandidates = allRelated.filter((p) => p.id !== product.id).slice(0, 4);
+    const candidates = await db
+      .select()
+      .from(products)
+      .where(eq(products.status, 'published'))
+      .orderBy(desc(products.isFeatured), desc(products.createdAt));
+
+    const scored = candidates
+      .filter((p) => p.id !== product.id)
+      .map((p) => {
+        let score = 0;
+        if (product.categoryId && p.categoryId === product.categoryId) score += 4;
+        if (product.fabricType && p.fabricType.toLowerCase() === product.fabricType.toLowerCase()) score += 3;
+        if (product.occasion && p.occasion.toLowerCase() === product.occasion.toLowerCase()) score += 2;
+        if (product.weaveType && p.weaveType.toLowerCase() === product.weaveType.toLowerCase()) score += 1;
+        if (p.stockQuantity > 0) score += 5;
+        return { p, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const relatedCandidates = scored.slice(0, 4).map((x) => x.p);
+    const hasMoreRelated = scored.length > 4;
     const relIds = relatedCandidates.map((r) => r.id);
-    const relImgs =
+    const [relImgs, relVars, detailStatsMap] = await Promise.all([
       relIds.length > 0
-        ? await db
+        ? db
             .select()
             .from(productImages)
             .where(inArray(productImages.productId, relIds))
             .orderBy(asc(productImages.sortOrder))
-        : [];
+        : Promise.resolve([]),
+      relIds.length > 0
+        ? db.select().from(productVariants).where(inArray(productVariants.productId, relIds))
+        : Promise.resolve([]),
+      getProductStatsMap([product.id, ...relIds]),
+    ]);
     const relImgMap = new Map<number, string>();
     for (const ri of relImgs) {
       if (!relImgMap.has(ri.productId)) relImgMap.set(ri.productId, ri.imageUrl);
     }
+    const relVarMap = new Map<number, (typeof productVariants.$inferSelect)[]>();
+    for (const rv of relVars) {
+      const arr = relVarMap.get(rv.productId) || [];
+      arr.push(rv);
+      relVarMap.set(rv.productId, arr);
+    }
+    const selfStats = detailStatsMap.get(product.id);
 
     return res.json({
       success: true,
@@ -550,14 +586,26 @@ router.get('/products/:slug', optionalAuth, async (req: AuthRequest, res) => {
         reviews: approvedReviews.slice(0, 5),
         averageRating: fair.averageRating,
         reviewCount: fair.totalApproved,
+        totalApprovedReviews: fair.totalApproved,
+        totalPurchasingCustomers: selfStats?.totalPurchasingCustomers ?? 0,
         ratingSummary: fair,
       },
-      related: relatedCandidates.map((r) => ({
-        ...r,
-        regularPrice: Number(r.regularPrice),
-        sellingPrice: Number(r.sellingPrice),
-        primaryImage: relImgMap.get(r.id) || null,
-      })),
+      related: relatedCandidates.map((r) => {
+        const rs = detailStatsMap.get(r.id);
+        return {
+          ...r,
+          regularPrice: Number(r.regularPrice),
+          sellingPrice: Number(r.sellingPrice),
+          primaryImage: relImgMap.get(r.id) || null,
+          variants: (relVarMap.get(r.id) || []).map((v) => ({ ...v, priceDelta: Number(v.priceDelta) })),
+          averageRating: rs?.averageRating ?? 0,
+          reviewCount: rs?.totalApprovedReviews ?? 0,
+          totalApprovedReviews: rs?.totalApprovedReviews ?? 0,
+          totalPurchasingCustomers: rs?.totalPurchasingCustomers ?? 0,
+        };
+      }),
+      hasMoreRelated,
+      relatedExploreUrl: cat[0]?.slug ? `/category/${cat[0].slug}` : '/sarees',
     });
   } catch (err) {
     console.error('Product detail error:', err);
@@ -827,6 +875,26 @@ router.put('/products/:id/reviews/:reviewId', requireAuth, async (req: AuthReque
   }
 });
 
+// DELETE /api/v1/products/:id/reviews/:reviewId - Customer deletes own review
+router.delete('/products/:id/reviews/:reviewId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const productId = Number(req.params.id);
+    const reviewId = Number(req.params.reviewId);
+    const [existing] = await db
+      .select()
+      .from(reviews)
+      .where(and(eq(reviews.id, reviewId), eq(reviews.productId, productId), eq(reviews.userId, req.authUser!.id)))
+      .limit(1);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Review not found or access denied.' });
+    }
+    await db.delete(reviews).where(eq(reviews.id, reviewId));
+    return res.json({ success: true, deleted: true });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Unable to delete review.' });
+  }
+});
+
 // GET /api/v1/attributes - Public active attribute groups + values for Catalog filters
 router.get('/attributes', async (_req, res) => {
   try {
@@ -971,43 +1039,62 @@ router.get('/content/pages/:slug', async (req, res) => {
 });
 
 // GET /api/v1/shipping/pincode/:pincode
-const PIN_REGION_HINTS: Record<string, { city: string; state: string }> = {
-  '11': { city: 'New Delhi', state: 'Delhi' },
-  '12': { city: 'Gurugram', state: 'Haryana' },
-  '20': { city: 'Noida', state: 'Uttar Pradesh' },
-  '22': { city: 'Varanasi', state: 'Uttar Pradesh' },
-  '30': { city: 'Jaipur', state: 'Rajasthan' },
-  '38': { city: 'Ahmedabad', state: 'Gujarat' },
-  '40': { city: 'Mumbai', state: 'Maharashtra' },
-  '41': { city: 'Pune', state: 'Maharashtra' },
-  '50': { city: 'Hyderabad', state: 'Telangana' },
-  '56': { city: 'Bengaluru', state: 'Karnataka' },
-  '60': { city: 'Chennai', state: 'Tamil Nadu' },
-  '63': { city: 'Kanchipuram', state: 'Tamil Nadu' },
-  '64': { city: 'Coimbatore', state: 'Tamil Nadu' },
-  '68': { city: 'Kochi', state: 'Kerala' },
-  '70': { city: 'Kolkata', state: 'West Bengal' },
-};
-
 router.get('/shipping/pincode/:pincode', async (req, res) => {
   const pin = String(req.params.pincode || '').trim();
-  if (!/^\d{6}$/.test(pin)) {
+  if (!/^[1-9]\d{5}$/.test(pin)) {
     return res.status(400).json({ success: false, error: 'Please enter a valid 6-digit Indian pincode.' });
   }
-  const metroPrefixes = ['11', '40', '56', '60', '50', '70', '41', '38'];
-  const prefix = pin.slice(0, 2);
-  const isMetro = metroPrefixes.includes(prefix);
-  const hint = PIN_REGION_HINTS[prefix] || null;
+  const suggestedState = getIndianStateFromPincode(pin);
+  if (!suggestedState) {
+    return res.status(400).json({
+      success: false,
+      serviceable: false,
+      error: 'We could not recognize this Indian PIN code. Please verify and try again.',
+    });
+  }
+
+  const [shipCfg, zones] = await Promise.all([
+    ensureDefaultShippingSettings(),
+    getActiveShippingZones(),
+  ]);
+
+  const queryLower = `${pin} ${suggestedState}`.toLowerCase();
+  const matchedZone =
+    zones.find((z) => {
+      const tokens = String(z.statesOrPrefixes || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      return tokens.some((tok) => pin.startsWith(tok) || suggestedState.toLowerCase() === tok || queryLower.includes(tok));
+    }) || null;
+
+  const codAvailable = process.env.PAYMENTS_TEST_ALLOW_COD === 'true';
+  const suggestedCity = getSuggestedCityFromPincode(pin);
+  const estimatedDays =
+    matchedZone?.estimatedDays ||
+    shipCfg.estimatedDeliveryText ||
+    null;
+
   return res.json({
     success: true,
     serviceable: true,
     pincode: pin,
-    codAvailable: true,
-    standardDays: isMetro ? '3–4 business days' : '5–7 business days',
-    expressDays: isMetro ? '1–2 business days' : '3–4 business days',
-    sameDayAvailable: pin.startsWith('560'),
-    suggestedCity: hint?.city || null,
-    suggestedState: hint?.state || null,
+    codAvailable,
+    onlinePaymentAvailable: true,
+    estimatedDeliveryText: estimatedDays,
+    standardDays: matchedZone?.estimatedDays || shipCfg.estimatedDeliveryText || null,
+    expressDays: Number(shipCfg.expressShippingCharge) > 0 ? '2–3 business days' : null,
+    freeShippingEnabled: shipCfg.freeShippingEnabled,
+    freeShippingThreshold: Number(shipCfg.freeShippingThreshold),
+    standardShippingCharge:
+      matchedZone?.chargeOverride != null
+        ? Number(matchedZone.chargeOverride)
+        : Number(shipCfg.standardShippingCharge),
+    returnsEnabled: shipCfg.returnsEnabled,
+    returnPeriodDays: shipCfg.returnPeriodDays,
+    matchedZoneName: matchedZone?.name || null,
+    suggestedCity,
+    suggestedState,
   });
 });
 

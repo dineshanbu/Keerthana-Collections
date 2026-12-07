@@ -29,6 +29,7 @@ import {
 } from '../services/emailService.ts';
 import { mediaUpload, saveMedia } from '../services/mediaService.ts';
 import { notifyAdmin, notifyCustomer } from '../services/notificationService.ts';
+import { normalizeIndianState } from '../utils/addressUtils.ts';
 import {
   AuthRequest,
   clearRefreshCookie,
@@ -1536,10 +1537,10 @@ router.post('/addresses', requireAuth, async (req: AuthRequest, res) => {
         addressLine1: String(b.addressLine1 || ''),
         addressLine2: b.addressLine2 ? String(b.addressLine2) : null,
         landmark: b.landmark ? String(b.landmark) : null,
-        city: String(b.city || ''),
-        state: String(b.state || ''),
-        pincode: String(b.pincode || ''),
-        country: String(b.country || 'India'),
+        city: String(b.city || '').trim(),
+        state: normalizeIndianState(b.state, b.pincode),
+        pincode: String(b.pincode || '').trim(),
+        country: 'India',
         isDefault,
       })
       .returning();
@@ -1603,9 +1604,9 @@ router.put('/addresses/:id', requireAuth, async (req: AuthRequest, res) => {
           addressLine2: b.addressLine2 ? String(b.addressLine2).trim() : null,
           landmark: b.landmark ? String(b.landmark).trim() : null,
           city: String(b.city).trim(),
-          state: String(b.state).trim(),
+          state: normalizeIndianState(b.state, b.pincode),
           pincode: String(b.pincode).trim(),
-          country: String(b.country || existingTarget.country || 'India').trim(),
+          country: 'India',
           isDefault: nextDefault,
         })
         .where(and(eq(addresses.id, addrId), eq(addresses.userId, req.authUser!.id)))

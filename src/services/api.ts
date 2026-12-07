@@ -11,15 +11,16 @@ export function getMemoryAccessToken(): string | null {
   return memoryAccessToken;
 }
 
-// Guest cart session identifier (non-auth, cart-only)
+// Guest cart session identifier (non-auth, cart-only; persisted in localStorage across refreshes)
 function getGuestCartSession(): string {
   try {
     const key = 'aarini_cart_sid';
-    let sid = window.sessionStorage.getItem(key);
+    let sid = window.localStorage.getItem(key) || window.sessionStorage.getItem(key);
     if (!sid) {
       sid = `cart_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      window.sessionStorage.setItem(key, sid);
     }
+    window.localStorage.setItem(key, sid);
+    window.sessionStorage.setItem(key, sid);
     return sid;
   } catch {
     return 'cart_guest_fallback';
@@ -69,6 +70,15 @@ api.interceptors.request.use((config) => {
         window.sessionStorage.setItem('aarini_analytics_sid', analyticsSid);
       }
       config.headers['X-Analytics-Session'] = analyticsSid;
+      const reqUrl = String(config.url || '');
+      const orderMatch = reqUrl.match(/^\/orders\/([^/?]+)/);
+      if (orderMatch) {
+        const ordNum = decodeURIComponent(orderMatch[1]);
+        const accessTok = window.sessionStorage.getItem(`keerthana_order_access_${ordNum}`);
+        if (accessTok) {
+          config.headers['X-Order-Access'] = accessTok;
+        }
+      }
     } catch { /* analytics is optional */ }
   }
   return config;

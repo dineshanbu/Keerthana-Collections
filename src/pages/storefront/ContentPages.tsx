@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Calendar,
@@ -28,7 +28,7 @@ interface PageData {
 
 export const DynamicPolicyPage: React.FC<{ slug: string; eyebrow?: string }> = ({
   slug,
-  eyebrow = 'AARINI HERITAGE & CARE',
+  eyebrow = 'KEERTHANA HERITAGE & CARE',
 }) => {
   if (slug === 'about-us') {
     return <AboutUsPage />;
@@ -171,7 +171,7 @@ export const ArticleDetailPage: React.FC = () => {
   return (
     <StoreLayout fullFooter>
       <PageBanner
-        eyebrow={article?.category || 'AARINI JOURNAL & ANNOUNCEMENTS'}
+        eyebrow={article?.category || 'KEERTHANA JOURNAL & ANNOUNCEMENTS'}
         title={article?.title || 'Boutique Story'}
         subtitle={article?.excerpt || undefined}
         imageUrl={article?.featuredImageUrl || SAREE_ASSETS.chanderiBlush}
@@ -236,13 +236,30 @@ export const ArticleDetailPage: React.FC = () => {
 
 export const ContactSupportPage: React.FC = () => {
   const { user, settings, showToast } = useApp();
+  const [searchParams] = useSearchParams();
+  const orderRef = searchParams.get('order') || '';
+  const topicRef = searchParams.get('topic') || '';
+  const defaultSubject = orderRef
+    ? topicRef === 'cancel'
+      ? `Cancellation Request — Order #${orderRef}`
+      : `Support Inquiry — Order #${orderRef}`
+    : 'Saree Styling & Sizing Inquiry';
+
   const [name, setName] = useState(user?.fullName || '');
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(user?.phone || '');
-  const [subject, setSubject] = useState('Saree Styling & Sizing Inquiry');
-  const [message, setMessage] = useState('');
+  const [subject, setSubject] = useState(defaultSubject);
+  const [message, setMessage] = useState(
+    orderRef ? `Regarding Order #${orderRef}:\n` : ''
+  );
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (orderRef) {
+      setSubject(defaultSubject);
+    }
+  }, [orderRef, defaultSubject]);
 
   useEffect(() => {
     if (user) {

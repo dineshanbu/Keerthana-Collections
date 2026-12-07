@@ -127,6 +127,8 @@ export interface Product {
   reviews?: ProductReview[];
   averageRating?: number;
   reviewCount?: number;
+  totalApprovedReviews?: number;
+  totalPurchasingCustomers?: number;
   ratingSummary?: ProductRatingSummary;
   attributes?: { groupId: number; groupName: string; groupSlug: string; valueId?: number | null; valueText: string }[];
 }
@@ -228,8 +230,11 @@ export interface OrderDetail {
   shipment?: {
     carrier: string;
     trackingNumber: string;
+    trackingUrl?: string | null;
     currentLocation: string;
     status: string;
+    shippedAt?: string | null;
+    deliveredAt?: string | null;
   } | null;
   invoice?: {
     invoiceNumber: string;
@@ -240,12 +245,16 @@ export interface OrderDetail {
     issuedAt: string;
   } | null;
   payment?: {
-    gateway: string;
-    gatewayOrderId?: string | null;
-    gatewayPaymentId?: string | null;
+    id?: number;
+    method?: string;
+    gateway?: string;
     status: string;
-    isTestMode: boolean;
+    amount?: number;
+    currency?: string;
+    createdAt?: string;
   } | null;
+  returnsEligible?: boolean;
+  returnPeriodDays?: number;
 }
 
 export type OrderRecord = OrderDetail;

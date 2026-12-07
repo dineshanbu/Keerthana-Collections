@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowLeft,
   Banknote,
   Briefcase,
   Check,
@@ -17,7 +18,6 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Tag,
   Truck,
   X,
@@ -26,7 +26,12 @@ import { StoreLayout } from '../../components/layout/StoreLayout';
 import { LotusMark, PageBanner, SAREE_ASSETS, SareeImage } from '../../components/common/BrandElements';
 import { useApp } from '../../context/AppContext';
 import { api, formatINR } from '../../services/api';
-import type { Address } from '../../types';
+import type { Address, CartSummary } from '../../types';
+import {
+  INDIAN_STATES_AND_UTS,
+  getIndianStateFromPincode,
+  normalizeIndianState,
+} from '../../utils/address';
 
 interface AddressFields {
   label: 'Home' | 'Work' | 'Other';
@@ -111,6 +116,15 @@ export function CheckoutPage() {
     setMobileSheetOpen,
   } = useApp();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const buyNowFlag = searchParams.get('buyNow') === '1';
+  const buyNowProductId = Number(searchParams.get('productId') || 0);
+  const buyNowQty = Math.max(1, Math.min(10, Number(searchParams.get('qty') || 1)));
+  const buyNowVariant = searchParams.get('variant') || null;
+  const isBuyNowMode = Boolean(buyNowFlag && buyNowProductId > 0);
+  const [buyNowCart, setBuyNowCart] = useState<CartSummary | null>(null);
+  const [buyNowCoupon, setBuyNowCoupon] = useState<string | null>(null);
+  const [buyNowLoading, setBuyNowLoading] = useState(isBuyNowMode);
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loadingAddresses, setLoadingAddresses] = useState(false);
@@ -209,9 +223,42 @@ export function CheckoutPage() {
     };
   }, [addressModalOpen, setMobileSheetOpen]);
 
+  const loadBuyNowSummary = useCallback(
+    async (method: string, couponOverride?: string | null) => {
+      if (!isBuyNowMode) return;
+      setBuyNowLoading(true);
+      try {
+        const { data } = await api.post('/checkout/calculate', {
+          deliveryMethod: method,
+          buyNowItem: {
+            productId: buyNowProductId,
+            quantity: buyNowQty,
+            variantLabel: buyNowVariant,
+          },
+          ...(couponOverride !== undefined ? { couponCode: couponOverride } : {}),
+        });
+        if (data?.success && data.cart) {
+          setBuyNowCart(data.cart);
+          setBuyNowCoupon(data.cart.couponCode || null);
+        }
+      } catch {
+        setBuyNowCart(null);
+      } finally {
+        setBuyNowLoading(false);
+      }
+    },
+    [isBuyNowMode, buyNowProductId, buyNowQty, buyNowVariant]
+  );
+
   useEffect(() => {
-    void refreshCart(deliveryMethod);
-  }, [deliveryMethod, refreshCart]);
+    if (isBuyNowMode) {
+      void loadBuyNowSummary(deliveryMethod, buyNowCoupon ?? undefined);
+    } else {
+      void refreshCart(deliveryMethod);
+    }
+  }, [deliveryMethod, isBuyNowMode, loadBuyNowSummary, refreshCart]);
+
+  const activeCart = isBuyNowMode ? buyNowCart : cart;
 
   // Autofill City & State + lookup delivery serviceability when 6-digit PIN entered
   const lookupPincode = useCallback(async (pin: string) => {
@@ -228,10 +275,14 @@ export function CheckoutPage() {
           standardDays: data.standardDays,
           expressDays: data.expressDays,
         });
+        const pinState = data.suggestedState || getIndianStateFromPincode(clean);
         setFields((prev) => ({
           ...prev,
           city: prev.city.trim() ? prev.city : data.suggestedCity || prev.city,
-          state: prev.state.trim() ? prev.state : data.suggestedState || prev.state,
+          state:
+            !prev.state.trim() || normalizeIndianState(prev.state, clean) !== prev.state.trim()
+              ? pinState || prev.state
+              : prev.state,
         }));
       }
     } catch (err: any) {
@@ -329,7 +380,7 @@ export function CheckoutPage() {
         addressLine2: fields.addressLine2.trim() || undefined,
         landmark: fields.landmark.trim() || undefined,
         city: fields.city.trim(),
-        state: fields.state.trim(),
+        state: normalizeIndianState(fields.state, fields.pincode),
         isDefault: addresses.length === 0,
       };
       let savedId: number | undefined;
@@ -353,6 +404,13 @@ export function CheckoutPage() {
 
   const handleApplyCoupon = async () => {
     const code = couponInput.trim();
+    if (isBuyNowMode) {
+      setCouponBusy(true);
+      await loadBuyNowSummary(deliveryMethod, code || null);
+      setCouponBusy(false);
+      setCouponInput('');
+      return;
+    }
     if (!code) return;
     setCouponBusy(true);
     const result = await applyCoupon(code);
@@ -367,7 +425,7 @@ export function CheckoutPage() {
 
   const handlePlaceOrder = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (busy || !cart?.items.length) return;
+    if (busy || !activeCart?.items.length) return;
 
     let shippingPayload: Record<string, string>;
     let customerEmail = user?.email || fields.email.trim();
@@ -381,7 +439,7 @@ export function CheckoutPage() {
         addressLine2: selectedAddress.addressLine2 || '',
         landmark: selectedAddress.landmark || '',
         city: selectedAddress.city,
-        state: selectedAddress.state,
+        state: normalizeIndianState(selectedAddress.state, selectedAddress.pincode),
         pincode: selectedAddress.pincode,
         country: 'India',
       };
@@ -399,7 +457,7 @@ export function CheckoutPage() {
         addressLine2: fields.addressLine2.trim(),
         landmark: fields.landmark.trim(),
         city: fields.city.trim(),
-        state: fields.state.trim(),
+        state: normalizeIndianState(fields.state, fields.pincode),
         pincode: fields.pincode.trim(),
         country: 'India',
       };
@@ -420,11 +478,26 @@ export function CheckoutPage() {
         sameBillingAsShipping: true,
         deliveryMethod,
         paymentMethod: effectivePaymentMethod,
-        expectedTotal: cart.totalAmount,
+        expectedTotal: activeCart.totalAmount,
         saveAddress: Boolean(user && !usingSavedCard && saveAddress),
+        ...(isBuyNowMode
+          ? {
+              buyNowItem: {
+                productId: buyNowProductId,
+                quantity: buyNowQty,
+                variantLabel: buyNowVariant,
+              },
+              couponCode: activeCart.couponCode,
+            }
+          : {}),
       });
 
       const orderNumber = data?.order?.orderNumber;
+      if (data?.orderAccessToken && orderNumber) {
+        try {
+          window.sessionStorage.setItem(`keerthana_order_access_${orderNumber}`, data.orderAccessToken);
+        } catch {}
+      }
       const payment = data?.payment;
       if (!payment?.gatewayOrderId || !payment?.keyId) {
         throw new Error('Razorpay did not return a valid checkout order.');
@@ -457,19 +530,27 @@ export function CheckoutPage() {
         });
         checkout.open();
       });
-      await api.post('/payments/verify', {
+      const verifyRes = await api.post('/payments/verify', {
         orderNumber,
         gatewayOrderId: checkoutResponse.razorpay_order_id,
         gatewayPaymentId: checkoutResponse.razorpay_payment_id,
         gatewaySignature: checkoutResponse.razorpay_signature,
       });
+      if (verifyRes.data?.orderAccessToken && orderNumber) {
+        try {
+          window.sessionStorage.setItem(`keerthana_order_access_${orderNumber}`, verifyRes.data.orderAccessToken);
+        } catch {}
+      }
 
-      await refreshCart();
+      if (!isBuyNowMode) {
+        await refreshCart();
+      }
       showToast(`Order #${orderNumber} confirmed!`, 'success', 'Order Placed');
       navigate(`/order-confirmed/${orderNumber}`);
     } catch (err: any) {
       if (err?.response?.status === 409) {
-        await refreshCart(deliveryMethod);
+        if (isBuyNowMode) await loadBuyNowSummary(deliveryMethod, buyNowCoupon ?? undefined);
+        else await refreshCart(deliveryMethod);
       }
       const msg = err?.response?.data?.error || err?.message || 'Unable to place your order. Please verify stock and try again.';
       setError(msg);
@@ -482,10 +563,10 @@ export function CheckoutPage() {
   const inputCls =
     'mt-1.5 w-full h-12 sm:h-11 px-3.5 rounded-[11px] bg-white border border-[#DEC9C3] text-[16px] sm:text-sm text-[#2D181E] placeholder:text-[#9A858B] focus:outline-none focus:border-[#800E30] focus:ring-2 focus:ring-[#800E30]/15 transition-colors';
 
-  const summaryBreakdown = cart ? (
+  const summaryBreakdown = activeCart ? (
     <div className="space-y-4">
       <div className="max-h-60 overflow-y-auto pr-1 space-y-3">
-        {cart.items.map((item) => (
+        {activeCart.items.map((item) => (
           <div key={item.id} className="flex items-center gap-3 text-xs">
             <div className="w-14 h-16 rounded-xl overflow-hidden border border-[#E5D1BA] bg-[#FAF3EE] shrink-0 relative">
               <SareeImage src={item.primaryImage} alt={item.name} />
@@ -495,7 +576,7 @@ export function CheckoutPage() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="font-serif font-semibold text-sm text-[#2D181E] line-clamp-1">{item.name}</div>
-              <div className="text-[11px] text-[#75645E] truncate">{item.fabricType} • Qty {item.quantity}</div>
+              <div className="text-[11px] text-[#75645E] truncate">{item.variantLabel || item.fabricType} • Qty {item.quantity}</div>
             </div>
             <div className="font-semibold text-[#800E30] tabular-nums shrink-0">{formatINR(item.lineTotal)}</div>
           </div>
@@ -504,14 +585,14 @@ export function CheckoutPage() {
 
       {/* Coupon Bar */}
       <div className="pt-3 border-t border-[#EFE3DB] space-y-2">
-        {cart.couponCode ? (
+        {activeCart.couponCode ? (
           <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#DDF1E2]/70 border border-[#BEE3C8] text-xs text-[#1F6E3D]">
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <Tag className="w-3.5 h-3.5" /> Coupon {cart.couponCode} applied (-{formatINR(cart.discountAmount)})
+              <Tag className="w-3.5 h-3.5" /> Coupon {activeCart.couponCode} applied (-{formatINR(activeCart.discountAmount)})
             </span>
             <button
               type="button"
-              onClick={() => void applyCoupon('')}
+              onClick={() => (isBuyNowMode ? void loadBuyNowSummary(deliveryMethod, null) : void applyCoupon(''))}
               className="font-semibold underline text-[#1F6E3D] hover:opacity-80"
             >
               Remove
@@ -523,7 +604,7 @@ export function CheckoutPage() {
               type="text"
               value={couponInput}
               onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-              placeholder="Have a promo code? (e.g. AARINI10)"
+              placeholder="Have a promo code? (e.g. WELCOME500)"
               className="flex-1 h-10 px-3 rounded-xl bg-white border border-[#DEC9C3] text-[16px] sm:text-xs text-[#2D181E] uppercase focus:outline-none focus:border-[#800E30]"
             />
             <button
@@ -542,54 +623,80 @@ export function CheckoutPage() {
       <div className="pt-3 border-t border-[#EFE3DB] space-y-2 text-xs sm:text-sm text-[#4B3138]">
         <div className="flex justify-between">
           <span>Subtotal</span>
-          <span className="font-medium tabular-nums">{formatINR(cart.subtotal)}</span>
+          <span className="font-medium tabular-nums">{formatINR(activeCart.subtotal)}</span>
         </div>
-        {cart.discountAmount > 0 && (
+        {activeCart.discountAmount > 0 && (
           <div className="flex justify-between text-[#1F6E3D]">
-            <span>Discount ({cart.couponCode})</span>
-            <span className="font-semibold tabular-nums">-{formatINR(cart.discountAmount)}</span>
+            <span>Discount ({activeCart.couponCode})</span>
+            <span className="font-semibold tabular-nums">-{formatINR(activeCart.discountAmount)}</span>
           </div>
         )}
         <div className="flex justify-between">
           <span>Delivery ({deliveryMethod})</span>
           <span className="font-medium tabular-nums">
-            {cart.shippingFee === 0 ? (
+            {activeCart.shippingFee === 0 ? (
               <span className="text-[#1F6E3D] font-semibold">FREE</span>
             ) : (
-              formatINR(cart.shippingFee)
+              formatINR(activeCart.shippingFee)
             )}
           </span>
         </div>
         <div className="flex justify-between text-xs text-[#75645E]">
           <span>Estimated GST (included)</span>
-          <span className="tabular-nums">{formatINR(cart.taxAmount)}</span>
+          <span className="tabular-nums">{formatINR(activeCart.taxAmount)}</span>
         </div>
         <div className="flex justify-between items-baseline pt-3 border-t border-[#EFE3DB] text-base sm:text-lg font-bold text-[#800E30]">
-          <span className="font-serif">Total Payable</span>
-          <span className="tabular-nums">{formatINR(cart.totalAmount)}</span>
+          <span>Total Payable</span>
+          <span className="tabular-nums">{formatINR(activeCart.totalAmount)}</span>
         </div>
       </div>
     </div>
   ) : null;
 
   return (
-    <StoreLayout fullFooter>
-      <PageBanner
-        eyebrow="SECURE BOUTIQUE CHECKOUT"
-        title="Checkout"
-        subtitle="Complete your saree delivery details and payment method"
-        imageUrl={SAREE_ASSETS.banarasiMaroon}
-        align="left"
-        compactMobile
-        breadcrumb={[
-          { label: 'Home', to: '/' },
-          { label: 'Bag', to: '/cart' },
-          { label: 'Checkout' },
-        ]}
-      />
+    <StoreLayout fullFooter hideMobileBottomNav hideMobileSearch>
+      <div className="hidden md:block">
+        <PageBanner
+          eyebrow={isBuyNowMode ? 'EXPRESS BUY NOW CHECKOUT' : 'SECURE BOUTIQUE CHECKOUT'}
+          title="Checkout"
+          subtitle="Complete your saree delivery details and payment method"
+          imageUrl={SAREE_ASSETS.banarasiMaroon}
+          align="left"
+          compactMobile
+          breadcrumb={[
+            { label: 'Home', to: '/' },
+            ...(isBuyNowMode ? [] : [{ label: 'Bag', to: '/cart' }]),
+            { label: 'Checkout' },
+          ]}
+        />
+      </div>
 
-      <main className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-4 pb-28 lg:py-8">
-        {!cart?.items.length ? (
+      <div className="md:hidden px-3 pt-2.5 pb-2.5 bg-white border-b border-[#EFE3DB] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/cart'))}
+            aria-label="Go back"
+            className="w-9 h-9 -ml-1 rounded-lg text-[#292020] hover:bg-[#FAEEE7] inline-flex items-center justify-center shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <h1 className="text-[19px] font-semibold text-[#292020] truncate">
+            {isBuyNowMode ? 'Express Checkout' : 'Secure Checkout'}
+          </h1>
+        </div>
+        <span className="text-[12px] font-medium text-[#75645E] shrink-0">
+          {activeCart?.itemCount || 0} item{activeCart?.itemCount === 1 ? '' : 's'}
+        </span>
+      </div>
+
+      <main className="max-w-[1320px] mx-auto px-3 sm:px-6 pt-3 pb-28 lg:py-8">
+        {isBuyNowMode && buyNowLoading ? (
+          <div className="aarini-card p-10 text-center space-y-3 max-w-lg mx-auto bg-[#FFFBF6]">
+            <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#800E30]" />
+            <p className="text-sm text-[#6B535A]">Preparing your express checkout...</p>
+          </div>
+        ) : !activeCart?.items.length ? (
           <div className="aarini-card p-10 text-center space-y-4 max-w-lg mx-auto bg-[#FFFBF6]">
             <LotusMark className="w-10 h-6 mx-auto" />
             <h2 className="font-serif text-2xl font-bold text-[#800E30]">Your Saree Bag is Empty</h2>
@@ -604,15 +711,19 @@ export function CheckoutPage() {
             <nav
               aria-label="Checkout progress"
               data-checkout-progress="true"
-              className="rounded-2xl bg-[#FFFBF6] border border-[#E5D1BA] px-4 py-3 flex items-center justify-center sm:justify-start gap-2 sm:gap-5 text-xs font-semibold overflow-x-auto"
+              className="rounded-xl bg-white border border-[#EAE0D8] px-3.5 py-2.5 flex items-center justify-center sm:justify-start gap-2 sm:gap-5 text-xs font-semibold overflow-x-auto"
             >
-              <Link to="/cart" className="inline-flex items-center gap-1.5 text-[#1F6E3D] shrink-0">
-                <span className="w-5 h-5 rounded-full bg-[#DDF1E2] text-[#1F6E3D] flex items-center justify-center">
-                  <Check className="w-3 h-3" strokeWidth={2.6} />
-                </span>
-                <span>Cart</span>
-              </Link>
-              <span className="h-px w-6 sm:w-10 bg-[#D4A15A]/60 shrink-0" />
+              {!isBuyNowMode && (
+                <>
+                  <Link to="/cart" className="inline-flex items-center gap-1.5 text-[#1F6E3D] shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-[#DDF1E2] text-[#1F6E3D] flex items-center justify-center">
+                      <Check className="w-3 h-3" strokeWidth={2.6} />
+                    </span>
+                    <span>Cart</span>
+                  </Link>
+                  <span className="h-px w-6 sm:w-10 bg-[#D4A15A]/60 shrink-0" />
+                </>
+              )}
               <span
                 className={`inline-flex items-center gap-1.5 shrink-0 ${
                   activeStep === 'delivery' ? 'text-[#800E30]' : 'text-[#1F6E3D]'
@@ -625,7 +736,7 @@ export function CheckoutPage() {
                       : 'bg-[#DDF1E2] text-[#1F6E3D]'
                   }`}
                 >
-                  {activeStep === 'payment' ? <Check className="w-3 h-3" strokeWidth={2.6} /> : '2'}
+                  {activeStep === 'payment' ? <Check className="w-3 h-3" strokeWidth={2.6} /> : isBuyNowMode ? '1' : '2'}
                 </span>
                 <span>Delivery</span>
               </span>
@@ -642,27 +753,27 @@ export function CheckoutPage() {
                       : 'bg-[#F3EAE4] text-[#75645E]'
                   }`}
                 >
-                  3
+                  {isBuyNowMode ? '2' : '3'}
                 </span>
                 <span>Payment</span>
               </span>
             </nav>
 
             {/* Mobile Collapsible Order Summary */}
-            <div className="lg:hidden rounded-[15px] bg-[#FFFBF6] border border-[#E5D1BA] shadow-sm overflow-hidden">
+            <div className="lg:hidden rounded-xl bg-white border border-[#EAE0D8] overflow-hidden">
               <button
                 type="button"
                 aria-expanded={mobileSummaryOpen}
                 onClick={() => setMobileSummaryOpen((o) => !o)}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left"
+                className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
               >
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#800E30]">
-                  <ShoppingBag className="w-4 h-4 text-[#D4A15A]" />
-                  <span>{mobileSummaryOpen ? 'Hide' : 'Show'} Order Summary ({cart.itemCount} item{cart.itemCount === 1 ? '' : 's'})</span>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#292020]">
+                  <ShoppingBag className="w-4 h-4 text-[#800E30]" />
+                  <span>{mobileSummaryOpen ? 'Hide' : 'Show'} Order Summary ({activeCart.itemCount} item{activeCart.itemCount === 1 ? '' : 's'})</span>
                   <ChevronDown className={`w-4 h-4 transition-transform ${mobileSummaryOpen ? 'rotate-180' : ''}`} />
                 </div>
-                <span className="font-serif text-base font-bold text-[#800E30] tabular-nums">
-                  {formatINR(cart.totalAmount)}
+                <span className="text-[15px] font-bold text-[#800E30] tabular-nums">
+                  {formatINR(activeCart.totalAmount)}
                 </span>
               </button>
               <AnimatePresence initial={false}>
@@ -684,11 +795,11 @@ export function CheckoutPage() {
               {/* LEFT COLUMN (~60%): Address, Delivery & Payment */}
               <form id="checkout-main-form" onSubmit={handlePlaceOrder} noValidate className="lg:col-span-7 space-y-5">
                 {/* 1. Saved Delivery Addresses Cards OR Address Form */}
-                <section className="rounded-[16px] bg-[#FFFBF6] border border-[#E5D1BA] shadow-[0_5px_18px_rgba(90,45,25,0.06)] p-4 sm:p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE3DB]">
+                <section className="rounded-xl bg-white border border-[#EAE0D8] p-3.5 sm:p-5 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE3DB]">
                     <div className="flex items-center gap-2">
-                      <MapPin className="w-5 h-5 text-[#800E30]" />
-                      <h2 className="font-serif text-xl font-bold text-[#800E30]">Delivery Address</h2>
+                      <MapPin className="w-4.5 h-4.5 text-[#800E30]" />
+                      <h2 className="text-[16px] sm:text-[18px] font-semibold text-[#292020]">Delivery Address</h2>
                     </div>
                     {user && (
                       <button
@@ -950,16 +1061,23 @@ export function CheckoutPage() {
                           {fieldErrors.city && <p className="mt-1 text-xs text-[#B3263A]">{fieldErrors.city}</p>}
                         </div>
                         <div>
+                          <input type="hidden" name="country" autoComplete="country-name" value="India" />
                           <label className="block text-xs font-semibold text-[#5B4048]">
                             State *
-                            <input
+                            <select
                               name="state"
-                              autoComplete="address-level1"
-                              value={fields.state}
+                              autoComplete="off"
+                              value={normalizeIndianState(fields.state, fields.pincode)}
                               onChange={(e) => updateField('state', e.target.value)}
-                              placeholder="Karnataka"
                               className={inputCls}
-                            />
+                            >
+                              <option value="">Select State / UT</option>
+                              {INDIAN_STATES_AND_UTS.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
                           </label>
                           {fieldErrors.state && <p className="mt-1 text-xs text-[#B3263A]">{fieldErrors.state}</p>}
                         </div>
@@ -1006,7 +1124,7 @@ export function CheckoutPage() {
                         <div className="flex items-center justify-between gap-2 font-semibold text-sm text-[#2D181E]">
                           <span>Standard Delivery</span>
                           <span className="text-[#800E30] tabular-nums">
-                            {cart.subtotal - cart.discountAmount >= cart.freeShippingThreshold
+                            {activeCart.subtotal - activeCart.discountAmount >= activeCart.freeShippingThreshold
                               ? 'FREE'
                               : formatINR(settings.standardShippingFee)}
                           </span>
@@ -1044,18 +1162,16 @@ export function CheckoutPage() {
                   </div>
                 </section>
 
-                {/* 3. Payment Method Selection Cards (only configured supported options) */}
-                <section className="rounded-[16px] bg-[#FFFBF6] border border-[#E5D1BA] shadow-[0_5px_18px_rgba(90,45,25,0.06)] p-4 sm:p-6 space-y-3.5">
+                {/* 3. Payment Method Selection Cards (clean customer-facing UI) */}
+                <section className="rounded-xl bg-white border border-[#EAE0D8] p-3.5 sm:p-5 space-y-3">
                   <div className="flex items-center gap-2 pb-2 border-b border-[#EFE3DB]">
-                    <Banknote className="w-5 h-5 text-[#800E30]" />
-                    <h2 className="font-serif text-xl font-bold text-[#800E30]">Payment Method</h2>
+                    <Banknote className="w-4.5 h-4.5 text-[#800E30]" />
+                    <h2 className="text-[16px] sm:text-[18px] font-semibold text-[#292020]">Payment Method</h2>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     {paymentConfig.onlinePaymentEnabled ? (
-                      <label
-                        className="rounded-xl border p-4 bg-[#FAEEE7]/80 border-[#800E30] ring-1 ring-[#800E30]/30 flex items-start gap-3"
-                      >
+                      <label className="rounded-xl border p-3.5 bg-[#FCF7F2] border-[#800E30] ring-1 ring-[#800E30]/20 flex items-start gap-3">
                         <input
                           type="radio"
                           name="paymentMethod"
@@ -1064,20 +1180,23 @@ export function CheckoutPage() {
                           className="mt-1 accent-[#800E30]"
                         />
                         <div className="flex-1 min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 font-semibold text-sm text-[#2D181E]">
+                          <div className="flex flex-wrap items-center gap-2 font-semibold text-sm text-[#292020]">
                             <CreditCard className="w-4 h-4 text-[#800E30]" />
-                            <span>Online Payment ({paymentConfig.gatewayName || 'Razorpay'})</span>
+                            <span>Online Payment</span>
+                            {paymentConfig.isTestMode && (
+                              <span className="px-2 py-0.5 rounded bg-[#FAF0D7] text-[#8A5A14] text-[10px] font-semibold">
+                                Test Payment
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs text-[#6B535A]">UPI, credit/debit cards, netbanking and wallets available for this Razorpay account.</p>
-                          <p className="text-[11px] text-[#75645E]">Razorpay shows the UPI apps, cards, netbanking and wallets enabled for this account; GPay, PhonePe and Paytm availability is account-dependent.</p>
-                          {paymentConfig.isTestMode && (
-                            <p className="text-[11px] text-[#75645E]">Test UPI: use success@razorpay or failure@razorpay. Test mode simulates payment; UPI app intent and QR scanning are not available in this mode.</p>
-                          )}
+                          <p className="text-xs text-[#5B4048]">
+                            Pay securely using available UPI, credit/debit card, netbanking or wallet options.
+                          </p>
                         </div>
                       </label>
                     ) : (
                       <div className="rounded-xl border border-[#E5C79C] bg-[#FFF8EC] p-4 text-sm text-[#6B4A18]">
-                        Razorpay test credentials are not configured yet. COD is unavailable; ask the administrator to add the Test Key Secret and enable Razorpay.
+                        Online payment is currently unavailable. Please contact store support for assistance.
                       </div>
                     )}
                   </div>
@@ -1095,14 +1214,14 @@ export function CheckoutPage() {
 
               {/* RIGHT COLUMN (~40%): Sticky Desktop Order Summary */}
               <aside className="hidden lg:block lg:col-span-5 sticky top-24">
-                <div className="rounded-[18px] bg-[#FFFBF6] border border-[#E5D1BA] shadow-[0_8px_28px_rgba(90,45,25,0.09)] p-6 space-y-5">
-                  <div className="flex items-center justify-between pb-3 border-b border-[#EFE3DB]">
-                    <h2 className="font-serif text-xl font-bold text-[#800E30] inline-flex items-center gap-2">
-                      <Package className="w-5 h-5 text-[#D4A15A]" />
+                <div className="rounded-xl bg-white border border-[#EAE0D8] p-5 space-y-4">
+                  <div className="flex items-center justify-between pb-2.5 border-b border-[#EFE3DB]">
+                    <h2 className="text-[17px] font-semibold text-[#292020] inline-flex items-center gap-2">
+                      <Package className="w-4.5 h-4.5 text-[#800E30]" />
                       <span>Order Summary</span>
                     </h2>
                     <span className="text-xs font-semibold text-[#75645E]">
-                      {cart.itemCount} item{cart.itemCount === 1 ? '' : 's'}
+                      {activeCart.itemCount} item{activeCart.itemCount === 1 ? '' : 's'}
                     </span>
                   </div>
 
@@ -1110,22 +1229,24 @@ export function CheckoutPage() {
 
                   <button
                     type="button"
-                    disabled={busy || !paymentConfig.onlinePaymentEnabled}
+                    disabled={busy || !paymentConfig.onlinePaymentEnabled || !deliveryReady}
                     onClick={() => void handlePlaceOrder()}
                     data-checkout-place-order="true"
-                    className="w-full h-12 rounded-xl bg-gradient-to-b from-[#8B1136] via-[#800E30] to-[#650B26] hover:from-[#800E30] hover:to-[#56071E] text-white font-bold text-sm shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                    className="w-full h-12 rounded-[10px] bg-[#800E30] hover:bg-[#650B26] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-55"
                   >
-                    {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4.5 h-4.5" />}
+                    {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
                     <span>
                       {busy
-                        ? 'Confirming Order…'
-                        : paymentConfig.onlinePaymentEnabled ? `Pay Securely • ${formatINR(cart.totalAmount)}` : 'Online payment unavailable'}
+                        ? 'Processing Payment…'
+                        : paymentConfig.onlinePaymentEnabled
+                        ? `Pay ${formatINR(activeCart.totalAmount)}`
+                        : 'Online payment unavailable'}
                     </span>
                   </button>
 
-                  <div className="flex items-center justify-center gap-2 text-[11px] text-[#75645E]">
-                    <Lock className="w-3.5 h-3.5 text-[#D4A15A]" />
-                    <span>Encrypted checkout • Backend-verified pricing & stock reservation</span>
+                  <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#75645E]">
+                    <Lock className="w-3.5 h-3.5 text-[#800E30]" />
+                    <span>100% secure encrypted checkout</span>
                   </div>
                 </div>
               </aside>
@@ -1135,28 +1256,32 @@ export function CheckoutPage() {
       </main>
 
       {/* Mobile Sticky Bottom Checkout Action Bar */}
-      {Boolean(cart?.items.length) && !addressModalOpen && (
+      {Boolean(activeCart?.items.length) && !addressModalOpen && (
         <div
           data-mobile-checkout-bar="true"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E5D1BA] bg-[#FFFDFB]/95 backdrop-blur-lg shadow-[0_-8px_24px_rgba(70,25,30,0.12)] px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] no-print"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#EBD9CF] bg-white shadow-[0_-4px_16px_rgba(41,32,32,0.08)] px-3 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] no-print"
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-[#75645E]">
-                Total Payable
-              </span>
-              <span className="block font-serif text-lg font-bold text-[#800E30] tabular-nums leading-tight">
-                {formatINR(cart!.totalAmount)}
+              <span className="block text-[11px] font-medium text-[#75645E]">Total Payable</span>
+              <span className="block text-[17px] font-bold text-[#800E30] tabular-nums leading-tight">
+                {formatINR(activeCart!.totalAmount)}
               </span>
             </div>
             <button
               type="button"
-              disabled={busy || !paymentConfig.onlinePaymentEnabled}
+              disabled={busy || !paymentConfig.onlinePaymentEnabled || !deliveryReady}
               onClick={() => void handlePlaceOrder()}
-              className="flex-1 max-w-[220px] h-11 rounded-xl bg-gradient-to-b from-[#8B1136] via-[#800E30] to-[#650B26] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+              className="flex-1 max-w-[220px] h-11 rounded-[10px] bg-[#800E30] hover:bg-[#650B26] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-55"
             >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-[#F6E1B7]" />}
-              <span>{busy ? 'Opening payment…' : paymentConfig.onlinePaymentEnabled ? `Pay ${formatINR(cart!.totalAmount)}` : 'Payment unavailable'}</span>
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+              <span>
+                {busy
+                  ? 'Processing…'
+                  : paymentConfig.onlinePaymentEnabled
+                  ? `Pay ${formatINR(activeCart!.totalAmount)}`
+                  : 'Payment unavailable'}
+              </span>
             </button>
           </div>
         </div>
@@ -1276,12 +1401,20 @@ export function CheckoutPage() {
                     {fieldErrors.city && <p className="text-xs text-[#B3263A]">{fieldErrors.city}</p>}
                   </div>
                   <div>
-                    <input
-                      value={fields.state}
+                    <select
+                      name="state"
+                      autoComplete="off"
+                      value={normalizeIndianState(fields.state, fields.pincode)}
                       onChange={(e) => updateField('state', e.target.value)}
-                      placeholder="State *"
                       className={inputCls}
-                    />
+                    >
+                      <option value="">State / UT *</option>
+                      {INDIAN_STATES_AND_UTS.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
                     {fieldErrors.state && <p className="text-xs text-[#B3263A]">{fieldErrors.state}</p>}
                   </div>
                 </div>

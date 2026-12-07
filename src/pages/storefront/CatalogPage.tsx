@@ -8,6 +8,7 @@ import {
   Filter,
   LayoutGrid,
   List,
+  Loader2,
   Search,
   SlidersHorizontal,
   X,
@@ -23,7 +24,9 @@ import {
   SAREE_ASSETS,
   TrustIndicatorsBar,
 } from '../../components/common/BrandElements';
+import { CategoryShortcuts } from '../../components/common/CategoryShortcuts';
 import { ProductCard } from '../../components/products/ProductCard';
+import { ProductGridSkeleton } from '../../components/products/ProductGrid';
 import { QuickViewModal } from '../../components/products/QuickViewModal';
 import { recordAnalyticsEvent } from '../../services/analytics';
 
@@ -32,6 +35,8 @@ interface FacetsData {
   colors: string[];
   occasions: string[];
   borders: string[];
+  borderCounts?: { name: string; count: number }[];
+  weaveCounts?: { name: string; count: number }[];
   fabricCounts?: { name: string; count: number }[];
   colorSwatches?: { name: string; hex: string; count: number }[];
   occasionCounts?: { name: string; count: number }[];
@@ -64,7 +69,9 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
   }, [routeCategorySlug, categories]);
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [exploreMoreProducts, setExploreMoreProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [facets, setFacets] = useState<FacetsData>({
     fabrics: [],
     colors: [],
@@ -75,6 +82,7 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
   const [quickView, setQuickView] = useState<Product | null>(null);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileSortOpen, setMobileSortOpen] = useState(false);
+  const [mobileQuickDrawer, setMobileQuickDrawer] = useState<'none' | 'price' | 'fabric' | 'color'>('none');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [previewRevision, setPreviewRevision] = useState(0);
 
@@ -156,14 +164,14 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
   }, [minPrice, maxPrice]);
 
   useEffect(() => {
-    const anyOpen = mobileFilterOpen || mobileSortOpen;
+    const anyOpen = mobileFilterOpen || mobileSortOpen || mobileQuickDrawer !== 'none';
     setMobileSheetOpen(anyOpen);
     document.body.style.overflow = anyOpen ? 'hidden' : '';
     return () => {
       document.body.style.overflow = '';
       setMobileSheetOpen(false);
     };
-  }, [mobileFilterOpen, mobileSortOpen, setMobileSheetOpen]);
+  }, [mobileFilterOpen, mobileSortOpen, mobileQuickDrawer, setMobileSheetOpen]);
 
   const handleSearchInputChange = (value: string) => {
     setLocalSearch(value);
@@ -178,6 +186,32 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
       setSearchParams(next);
     }, 320);
   };
+
+  // Persist and restore scroll position per catalog URL when returning from product detail pages
+  const scrollKey = `catalog_scroll:${routeCategorySlug || 'all'}:${searchParams.toString()}`;
+  useEffect(() => {
+    const onScroll = () => {
+      try {
+        window.sessionStorage.setItem(scrollKey, String(window.scrollY));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [scrollKey]);
+
+  useEffect(() => {
+    if (loading || products.length === 0) return;
+    try {
+      const savedY = Number(window.sessionStorage.getItem(scrollKey) || 0);
+      if (savedY > 0) {
+        window.requestAnimationFrame(() => window.scrollTo(0, savedY));
+      }
+    } catch {
+      // ignore
+    }
+  }, [loading, scrollKey, products.length]);
 
   useEffect(() => {
     let active = true;
@@ -203,12 +237,34 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
       })
       .then(({ data }) => {
         if (!active) return;
-        setProducts(data?.products || []);
+        const list: Product[] = data?.products || [];
+        setProducts(list);
         setFacets(data?.facets || { fabrics: [], colors: [], occasions: [], borders: [] });
         setPagination(data?.pagination || { page: 1, limit: 12, total: 0, totalPages: 1 });
+
+        if (list.length > 0 && list.length < 4 && (category || q || activeChips.length > 0)) {
+          const shownIds = new Set(list.map((p) => p.id));
+          api
+            .get('/products', { params: { limit: 8, sort: 'featured' } })
+            .then((moreRes) => {
+              if (!active) return;
+              const moreList: Product[] = (moreRes.data?.products || []).filter(
+                (p: Product) => !shownIds.has(p.id)
+              );
+              setExploreMoreProducts(moreList.slice(0, 4));
+            })
+            .catch(() => {
+              if (active) setExploreMoreProducts([]);
+            });
+        } else {
+          setExploreMoreProducts([]);
+        }
       })
       .catch(() => {
-        if (active) setProducts([]);
+        if (active) {
+          setProducts([]);
+          setExploreMoreProducts([]);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -232,6 +288,41 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
     page,
     previewRevision,
   ]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || pagination.page >= pagination.totalPages) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = pagination.page + 1;
+      const { data } = await api.get('/products', {
+        params: {
+          q: q || undefined,
+          category: category || undefined,
+          fabric: selectedFabrics.length ? selectedFabrics.join(',') : undefined,
+          color: selectedColors.length ? selectedColors.join(',') : undefined,
+          occasion: selectedOccasions.length ? selectedOccasions.join(',') : undefined,
+          attr: selectedAttrs.length ? selectedAttrs.join(',') : undefined,
+          minPrice: minPrice || undefined,
+          maxPrice: maxPrice || undefined,
+          inStock: inStock ? 'true' : undefined,
+          newArrival: newArrival ? 'true' : undefined,
+          bestseller: bestseller ? 'true' : undefined,
+          sort,
+          page: nextPage,
+          limit: 12,
+        },
+      });
+      if (data?.products?.length) {
+        setProducts((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          return [...prev, ...data.products.filter((p: Product) => !seen.has(p.id))];
+        });
+        setPagination(data?.pagination || { ...pagination, page: nextPage });
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const updateParam = (key: string, val: string) => {
     const next = new URLSearchParams(searchParams);
@@ -448,7 +539,7 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
         </div>
       )}
 
-      {/* Category-mapped dynamic attribute filters */}
+      {/* Category-mapped dynamic attribute filters + fallback facets */}
       {attributeFilterGroups.map((grp) => {
         const isColorGroup = ['colour', 'color'].includes(String(grp.slug).toLowerCase());
         return (
@@ -484,6 +575,88 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
         </div>
         );
       })}
+
+      {!attributeFilterGroups.some((g) => g.slug === 'fabric') && (facets.fabricCounts || []).length > 0 && (
+        <div className="border-b border-[#F2E9E3] pb-3">
+          <FilterAccordionHeader
+            title="Fabric"
+            open={openAcc.fabric}
+            onToggle={() => setOpenAcc((a) => ({ ...a, fabric: !a.fabric }))}
+          />
+          {openAcc.fabric && (
+            <div className="space-y-1 pt-1 max-h-40 overflow-y-auto">
+              {(facets.fabricCounts || []).map((f) => {
+                const checked = selectedFabrics.some((x) => x.toLowerCase() === f.name.toLowerCase());
+                return (
+                  <label key={f.name} className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-xs text-[#4B3138] hover:bg-[#FDF4EF] cursor-pointer">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <input type="checkbox" checked={checked} onChange={() => toggleMultiParam('fabric', f.name, selectedFabrics)} className="accent-[#7A0E2E]" />
+                      <span className="truncate">{f.name}</span>
+                    </span>
+                    <span className="text-[11px] text-[#8C6D75] tabular-nums">({f.count})</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!attributeFilterGroups.some((g) => ['colour', 'color'].includes(g.slug)) && (facets.colorSwatches || []).length > 0 && (
+        <div className="border-b border-[#F2E9E3] pb-3">
+          <FilterAccordionHeader
+            title="Color"
+            open={openAcc.color}
+            onToggle={() => setOpenAcc((a) => ({ ...a, color: !a.color }))}
+          />
+          {openAcc.color && (
+            <div className="flex flex-wrap gap-2 pt-1.5">
+              {(facets.colorSwatches || []).map((c) => {
+                const checked = selectedColors.some((x) => x.toLowerCase() === c.name.toLowerCase());
+                return (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => toggleMultiParam('color', c.name, selectedColors)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${
+                      checked ? 'border-[#7A0E2E] bg-[#7A0E2E] text-white font-semibold' : 'border-[#DFD2CA] bg-white text-[#4B3138]'
+                    }`}
+                  >
+                    <span className="w-3 h-3 rounded-full border border-black/10" style={{ backgroundColor: c.hex }} />
+                    <span>{c.name} ({c.count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!attributeFilterGroups.some((g) => g.slug === 'occasion') && (facets.occasionCounts || []).length > 0 && (
+        <div className="border-b border-[#F2E9E3] pb-3">
+          <FilterAccordionHeader
+            title="Occasion"
+            open={openAcc.occasion}
+            onToggle={() => setOpenAcc((a) => ({ ...a, occasion: !a.occasion }))}
+          />
+          {openAcc.occasion && (
+            <div className="space-y-1 pt-1 max-h-40 overflow-y-auto">
+              {(facets.occasionCounts || []).map((o) => {
+                const checked = selectedOccasions.some((x) => x.toLowerCase() === o.name.toLowerCase());
+                return (
+                  <label key={o.name} className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-xs text-[#4B3138] hover:bg-[#FDF4EF] cursor-pointer">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <input type="checkbox" checked={checked} onChange={() => toggleMultiParam('occasion', o.name, selectedOccasions)} className="accent-[#7A0E2E]" />
+                      <span className="truncate">{o.name}</span>
+                    </span>
+                    <span className="text-[11px] text-[#8C6D75] tabular-nums">({o.count})</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Price Range Accordion */}
       <div className="border-b border-[#F2E9E3] pb-3 space-y-2.5">
@@ -582,73 +755,64 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
 
   return (
     <StoreLayout fullFooter>
-      <PageBanner
-        eyebrow={isNewArrivalsMode ? 'JUST LANDED' : 'HANDWOVEN HERITAGE'}
-        title={bannerTitle}
-        subtitle={bannerSubtitle}
-        imageUrl={activeCategory?.imageUrl || SAREE_ASSETS.banarasiMaroon}
-      />
+      <div className="hidden md:block">
+        <PageBanner
+          eyebrow={isNewArrivalsMode ? 'JUST LANDED' : 'HANDWOVEN HERITAGE'}
+          title={bannerTitle}
+          subtitle={bannerSubtitle}
+          imageUrl={activeCategory?.imageUrl || SAREE_ASSETS.banarasiMaroon}
+        />
+      </div>
 
-      <div className="max-w-[1360px] mx-auto px-3 sm:px-6 pt-3 pb-6 sm:py-8 space-y-3.5 sm:space-y-6">
+      {/* Compact Mobile Collection Heading & Category Shortcuts */}
+      <div className="md:hidden bg-[#FCF7F2] border-b border-[#EFE3DB] pt-2.5 pb-2 space-y-2">
+        <div className="px-3 flex items-baseline justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-[20px] font-semibold text-[#292020] leading-tight truncate">
+              {bannerTitle}
+            </h1>
+            {bannerSubtitle && (
+              <p className="text-[12.5px] text-[#75645E] line-clamp-1 mt-0.5">{bannerSubtitle}</p>
+            )}
+          </div>
+          <span className="text-[12px] font-medium text-[#800E30] tabular-nums shrink-0">
+            {pagination.total} item{pagination.total === 1 ? '' : 's'}
+          </span>
+        </div>
+        <CategoryShortcuts
+          activeSlug={category}
+          onSelectCategory={(slug) =>
+            navigate(slug ? `/category/${slug}` : isNewArrivalsMode ? '/new-arrivals' : '/sarees')
+          }
+          onViewAllCategories={() => setMobileFilterOpen(true)}
+        />
+      </div>
+
+      <div className="max-w-[1360px] mx-auto px-3 sm:px-6 pt-0 pb-5 sm:py-8 space-y-3 sm:space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Sticky Desktop Filter Sidebar */}
           <aside className="hidden lg:block lg:col-span-3 sticky top-24">{FilterSidebar}</aside>
 
           {/* Main Product Area */}
-          <div className="lg:col-span-9 space-y-3.5 sm:space-y-5">
-            {/* Compact Sticky Mobile Glassmorphism Search + Filter/Sort/View Toolbar */}
+          <div className="lg:col-span-9 space-y-3 sm:space-y-5">
+            {/* Compact Sticky Mobile Filter, Sort, Price, Fabric, Color Toolbar */}
             <div
               data-mobile-catalog-toolbar="true"
-              className="lg:hidden sticky z-30 -mx-3 px-3 py-2.5 border-b border-[#E6CFC2]/80 shadow-[0_6px_18px_rgba(90,35,25,0.08)]"
+              className="lg:hidden sticky z-30 -mx-3 px-3 py-2 bg-[#FFFDFB]/98 backdrop-blur-md border-b border-[#EBD9CF] shadow-[0_3px_12px_rgba(85,35,25,0.06)]"
               style={{
-                top: 'var(--mobile-announcement-offset, 0px)',
-                background:
-                  'linear-gradient(105deg, rgba(255,252,248,0.90) 0%, rgba(252,244,235,0.88) 52%, rgba(250,238,231,0.92) 100%)',
-                backdropFilter: 'blur(16px) saturate(150%)',
-                WebkitBackdropFilter: 'blur(16px) saturate(150%)',
+                top: 'var(--mobile-announcement-offset, 56px)',
               }}
             >
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  clearSearchDebounce();
-                  updateParam('q', localSearch.trim());
-                }}
-                className="relative"
-              >
-                <Search className="w-4 h-4 text-[#800E30]/75 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  value={localSearch}
-                  onChange={(e) => handleSearchInputChange(e.target.value)}
-                  placeholder="Search sarees by name, fabric, color or SKU..."
-                  className="w-full h-10 rounded-xl bg-white border border-[#E5D1BA] pl-9 pr-9 text-xs text-[#292020] placeholder:text-[#8C6D75] focus:outline-none focus:border-[#800E30]"
-                />
-                {localSearch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearSearchDebounce();
-                      setLocalSearch('');
-                      updateParam('q', '');
-                    }}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#75645E] hover:text-[#800E30] hover:bg-[#FAEEE7]"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </form>
-
-              <div className="flex items-center gap-2 mt-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
                   onClick={() => setMobileFilterOpen(true)}
-                  className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white border border-[#E5D1BA] text-[#292020] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-2xs"
+                  className="h-8 px-2.5 rounded-lg bg-white border border-[#E2CEC3] text-[#292020] text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#800E30] shrink-0" />
                   <span>Filters</span>
                   {activeChips.length > 0 && (
-                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#800E30] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#800E30] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                       {activeChips.length}
                     </span>
                   )}
@@ -657,18 +821,57 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
                 <button
                   type="button"
                   onClick={() => setMobileSortOpen(true)}
-                  className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white border border-[#E5D1BA] text-[#292020] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-2xs"
+                  className="h-8 px-2.5 rounded-lg bg-white border border-[#E2CEC3] text-[#292020] text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
                 >
                   <ArrowUpDown className="w-3.5 h-3.5 text-[#800E30] shrink-0" />
-                  <span className="truncate">{currentSortShort}</span>
+                  <span>Sort: {currentSortShort}</span>
                 </button>
 
-                <div className="shrink-0 inline-flex rounded-xl border border-[#E5D1BA] bg-white p-0.5 h-9 items-center">
+                <button
+                  type="button"
+                  onClick={() => setMobileQuickDrawer('price')}
+                  className={`h-8 px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 shrink-0 ${
+                    minPrice || maxPrice
+                      ? 'bg-[#FAEEE7] border-[#800E30] text-[#800E30]'
+                      : 'bg-white border-[#E2CEC3] text-[#292020]'
+                  }`}
+                >
+                  <span>Price</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMobileQuickDrawer('fabric')}
+                  className={`h-8 px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 shrink-0 ${
+                    selectedFabrics.length > 0 || selectedAttrs.some((a) => a.startsWith('fabric:'))
+                      ? 'bg-[#FAEEE7] border-[#800E30] text-[#800E30]'
+                      : 'bg-white border-[#E2CEC3] text-[#292020]'
+                  }`}
+                >
+                  <span>Fabric</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMobileQuickDrawer('color')}
+                  className={`h-8 px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 shrink-0 ${
+                    selectedColors.length > 0 || selectedAttrs.some((a) => a.startsWith('colour:') || a.startsWith('color:'))
+                      ? 'bg-[#FAEEE7] border-[#800E30] text-[#800E30]'
+                      : 'bg-white border-[#E2CEC3] text-[#292020]'
+                  }`}
+                >
+                  <span>Color</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+
+                <div className="shrink-0 inline-flex rounded-lg border border-[#E2CEC3] bg-white p-0.5 h-8 items-center ml-auto">
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
                     aria-label="Grid view"
-                    className={`p-1.5 rounded-lg transition-colors ${
+                    className={`p-1 rounded-md transition-colors ${
                       viewMode === 'grid' ? 'bg-[#800E30] text-white' : 'text-[#5B4048] hover:bg-[#FAEEE7]'
                     }`}
                   >
@@ -678,7 +881,7 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
                     type="button"
                     onClick={() => setViewMode('list')}
                     aria-label="List view"
-                    className={`p-1.5 rounded-lg transition-colors ${
+                    className={`p-1 rounded-md transition-colors ${
                       viewMode === 'list' ? 'bg-[#800E30] text-white' : 'text-[#5B4048] hover:bg-[#FAEEE7]'
                     }`}
                   >
@@ -691,7 +894,7 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
             {/* Mobile Product Result Count + Conditional Clear Filters */}
             <div className="lg:hidden flex items-center justify-between gap-2 text-xs text-[#6B535A] px-0.5">
               <span className="tabular-nums font-medium">
-                Showing {startItem} – {endItem} of {pagination.total} saree{pagination.total === 1 ? '' : 's'}
+                Showing {products.length === 0 ? 0 : 1} – {products.length} of {pagination.total} saree{pagination.total === 1 ? '' : 's'}
               </span>
               {activeChips.length > 0 && (
                 <button
@@ -699,7 +902,7 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
                   onClick={clearFilters}
                   className="text-xs font-semibold text-[#800E30] underline shrink-0"
                 >
-                  Clear Filters
+                  Clear All
                 </button>
               )}
             </div>
@@ -814,30 +1017,21 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
 
             {/* Product Grid / List */}
             {loading ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-5">
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <div key={i} className="rounded-[13px] sm:rounded-[15px] bg-[#FFFBF6] border border-[#E5D1BA] overflow-hidden">
-                    <div className="aspect-[4/5] sm:aspect-[5/4] aarini-skeleton" />
-                    <div className="p-3 sm:p-4 space-y-2.5">
-                      <div className="h-4 w-5/6 rounded aarini-skeleton" />
-                      <div className="h-5 w-1/2 rounded aarini-skeleton" />
-                      <div className="h-9 w-full rounded aarini-skeleton" />
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <ProductGridSkeleton count={8} />
             ) : products.length === 0 ? (
-              <div className="aarini-card p-10 sm:p-12 text-center space-y-3">
+              <div className="aarini-card p-8 sm:p-12 text-center space-y-3">
                 <LotusMark className="w-9 h-6 mx-auto" />
-                <h3 className="font-serif text-2xl font-semibold text-[#7A0E2E]">No Matching Sarees Found</h3>
-                <p className="text-sm text-[#6B535A] max-w-md mx-auto">
+                <h3 className="text-[18px] sm:font-serif sm:text-2xl font-semibold text-[#800E30]">
+                  No Matching Sarees Found
+                </h3>
+                <p className="text-[13px] sm:text-sm text-[#6B535A] max-w-md mx-auto">
                   We couldn’t find any sarees matching your current filters. Try adjusting or clearing your selection.
                 </p>
                 <div className="flex items-center justify-center gap-3 pt-1">
-                  <button type="button" onClick={clearFilters} className="aarini-btn-primary px-5 py-2 text-xs font-semibold">
+                  <button type="button" onClick={clearFilters} className="aarini-btn-primary px-5 py-2.5 text-[14px] sm:text-xs font-semibold">
                     Clear All Filters
                   </button>
-                  <Link to="/sarees" className="aarini-btn-outline px-5 py-2 text-xs font-semibold">
+                  <Link to="/sarees" className="aarini-btn-outline px-5 py-2.5 text-[14px] sm:text-xs font-semibold">
                     Browse All Sarees
                   </Link>
                 </div>
@@ -845,22 +1039,53 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
             ) : (
               <>
                 {viewMode === 'list' ? (
-                  <div className="space-y-3.5 sm:space-y-4">
-                    {products.map((product) => (
-                      <ProductCard key={product.id} product={product} onQuickView={setQuickView} layout="list" />
+                  <div className="space-y-2.5 sm:space-y-4">
+                    {products.map((product, idx) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onQuickView={setQuickView}
+                        layout="list"
+                        priorityImage={idx < 4}
+                      />
                     ))}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-5">
-                    {products.map((product) => (
-                      <ProductCard key={product.id} product={product} onQuickView={setQuickView} layout="grid" />
+                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-5">
+                    {products.map((product, idx) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onQuickView={setQuickView}
+                        layout="grid"
+                        priorityImage={idx < 4}
+                      />
                     ))}
                   </div>
                 )}
 
-                {/* Pagination Controls */}
+                {/* Mobile Load More Products (backend pagination) */}
+                {pagination.page < pagination.totalPages && (
+                  <div className="lg:hidden pt-2">
+                    <button
+                      type="button"
+                      disabled={loadingMore}
+                      onClick={handleLoadMore}
+                      className="w-full h-11 rounded-lg bg-white border border-[#800E30] text-[#800E30] text-[14px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#FAEEE7] disabled:opacity-60"
+                    >
+                      {loadingMore && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>
+                        {loadingMore
+                          ? 'Loading Sarees...'
+                          : `Load More Products (${Math.max(0, pagination.total - products.length)} remaining)`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Desktop Pagination Controls */}
                 {pagination.totalPages > 1 && (
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-4">
+                  <div className="hidden lg:flex flex-wrap items-center justify-center gap-2 pt-4">
                     <button
                       type="button"
                       disabled={pagination.page <= 1}
@@ -900,12 +1125,36 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
                 )}
               </>
             )}
+
+            {/* Separate More Sarees to Explore section when filtered category has very few items */}
+            {!loading && exploreMoreProducts.length > 0 && (
+              <section className="pt-4 border-t border-[#EFE3D9] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[18px] sm:font-serif sm:text-xl font-semibold text-[#292020]">
+                    More Sarees to Explore
+                  </h2>
+                  <Link to="/sarees" className="text-[13px] font-semibold text-[#800E30] hover:underline">
+                    Browse All
+                  </Link>
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-5">
+                  {exploreMoreProducts.map((p) => (
+                    <ProductCard key={`more-${p.id}`} product={p} onQuickView={setQuickView} layout="grid" />
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         </div>
 
         {/* Bottom Trust Strip above footer */}
-        <div className="pt-2 sm:pt-4">
-          <TrustIndicatorsBar freeShippingThreshold={settings.freeShippingThreshold} variant="cards" />
+        <div className="pt-1 sm:pt-4">
+          <div className="md:hidden">
+            <TrustIndicatorsBar freeShippingThreshold={settings.freeShippingThreshold} variant="compact" />
+          </div>
+          <div className="hidden md:block">
+            <TrustIndicatorsBar freeShippingThreshold={settings.freeShippingThreshold} variant="cards" />
+          </div>
         </div>
       </div>
 
@@ -1033,6 +1282,165 @@ export const CatalogPage: React.FC<{ mode?: 'catalog' | 'search' | 'new-arrivals
                     </button>
                   );
                 })}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Quick Price / Fabric / Color Bottom Sheet */}
+      <AnimatePresence>
+        {mobileQuickDrawer !== 'none' && (
+          <div className="fixed inset-0 z-50 lg:hidden flex items-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-black/45 backdrop-blur-xs"
+              onClick={() => setMobileQuickDrawer('none')}
+            />
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+              className="relative w-full max-h-[75vh] bg-white rounded-t-[20px] shadow-2xl border-t border-[#E5D1BA] z-10 flex flex-col"
+            >
+              <div className="w-10 h-1 rounded-full bg-[#D9C2B6] mx-auto mt-2.5 shrink-0" />
+              <div className="px-4 py-3 border-b border-[#EFE3D9] flex items-center justify-between shrink-0">
+                <span className="text-[16px] font-semibold text-[#800E30]">
+                  {mobileQuickDrawer === 'price'
+                    ? 'Filter by Price'
+                    : mobileQuickDrawer === 'fabric'
+                    ? 'Filter by Fabric'
+                    : 'Filter by Color'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileQuickDrawer('none')}
+                  className="p-2 rounded-full text-[#7A0E2E] hover:bg-[#FAEEE7]"
+                  aria-label="Close"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto space-y-3">
+                {mobileQuickDrawer === 'price' && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { label: 'Under ₹5,000', min: '', max: '5000' },
+                        { label: '₹5,000 – ₹10,000', min: '5000', max: '10000' },
+                        { label: '₹10,000 – ₹20,000', min: '10000', max: '20000' },
+                        { label: 'Above ₹20,000', min: '20000', max: '' },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            const next = new URLSearchParams(searchParams);
+                            if (preset.min) next.set('minPrice', preset.min);
+                            else next.delete('minPrice');
+                            if (preset.max) next.set('maxPrice', preset.max);
+                            else next.delete('maxPrice');
+                            next.delete('page');
+                            setSearchParams(next);
+                            setMobileQuickDrawer('none');
+                          }}
+                          className={`px-3 py-2 rounded-lg border text-[13px] font-medium ${
+                            minPrice === preset.min && maxPrice === preset.max
+                              ? 'bg-[#800E30] border-[#800E30] text-white'
+                              : 'bg-[#FCF7F2] border-[#E5D1BA] text-[#292020]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Min ₹"
+                        value={draftMinPrice}
+                        onChange={(e) => setDraftMinPrice(e.target.value)}
+                        className="aarini-input py-2"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Max ₹"
+                        value={draftMaxPrice}
+                        onChange={(e) => setDraftMaxPrice(e.target.value)}
+                        className="aarini-input py-2"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyPriceFilter();
+                        setMobileQuickDrawer('none');
+                      }}
+                      className="w-full aarini-btn-primary h-11 text-[14px] font-semibold"
+                    >
+                      Apply Price Filter
+                    </button>
+                  </div>
+                )}
+
+                {mobileQuickDrawer === 'fabric' && (
+                  <div className="flex flex-wrap gap-2">
+                    {(facets.fabricCounts || []).map((f) => {
+                      const active = selectedFabrics.some((x) => x.toLowerCase() === f.name.toLowerCase());
+                      return (
+                        <button
+                          key={f.name}
+                          type="button"
+                          onClick={() => toggleMultiParam('fabric', f.name, selectedFabrics)}
+                          className={`px-3 py-2 rounded-lg border text-[13px] font-medium ${
+                            active
+                              ? 'bg-[#800E30] border-[#800E30] text-white'
+                              : 'bg-[#FCF7F2] border-[#E5D1BA] text-[#292020]'
+                          }`}
+                        >
+                          {f.name} ({f.count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {mobileQuickDrawer === 'color' && (
+                  <div className="flex flex-wrap gap-2">
+                    {(facets.colorSwatches || []).map((c) => {
+                      const active = selectedColors.some((x) => x.toLowerCase() === c.name.toLowerCase());
+                      return (
+                        <button
+                          key={c.name}
+                          type="button"
+                          onClick={() => toggleMultiParam('color', c.name, selectedColors)}
+                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-full border text-[13px] font-medium ${
+                            active
+                              ? 'bg-[#800E30] border-[#800E30] text-white'
+                              : 'bg-[#FCF7F2] border-[#E5D1BA] text-[#292020]'
+                          }`}
+                        >
+                          <span className="w-3.5 h-3.5 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
+                          <span>{c.name} ({c.count})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="px-4 pt-2 pb-[max(0.9rem,env(safe-area-inset-bottom))] border-t border-[#EFE3D9] flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setMobileQuickDrawer('none')}
+                  className="aarini-btn-primary px-5 h-10 text-[14px] font-semibold"
+                >
+                  Done
+                </button>
               </div>
             </motion.div>
           </div>

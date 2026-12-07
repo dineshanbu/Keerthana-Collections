@@ -15,6 +15,11 @@ import {
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import type { Address } from '../../types';
+import {
+  INDIAN_STATES_AND_UTS,
+  getIndianStateFromPincode,
+  normalizeIndianState,
+} from '../../utils/address';
 
 type AddressType = 'Home' | 'Work' | 'Other';
 
@@ -197,7 +202,8 @@ export function AddressBook({ onCountChange }: { onCountChange?: (n: number) => 
       addressLine2: form.addressLine2.trim() || undefined,
       landmark: form.landmark.trim() || undefined,
       city: form.city.trim(),
-      state: form.state.trim(),
+      state: normalizeIndianState(form.state, form.pincode),
+      country: 'India',
       isDefault: form.isDefault,
     };
 
@@ -551,7 +557,23 @@ export function AddressBook({ onCountChange }: { onCountChange?: (n: number) => 
                           maxLength={6}
                           autoComplete="postal-code"
                           value={form.pincode}
-                          onChange={(e) => updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          onChange={(e) => {
+                            const pin = e.target.value.replace(/\D/g, '').slice(0, 6);
+                            updateField('pincode', pin);
+                            if (pin.length === 6) {
+                              const suggestedState = getIndianStateFromPincode(pin);
+                              if (suggestedState) {
+                                setForm((prev) => ({
+                                  ...prev,
+                                  state:
+                                    !prev.state.trim() ||
+                                    normalizeIndianState(prev.state, pin) !== prev.state.trim()
+                                      ? suggestedState
+                                      : prev.state,
+                                }));
+                              }
+                            }
+                          }}
                           placeholder="6-digit PIN code"
                           className={inputBaseClass}
                         />
@@ -634,17 +656,23 @@ export function AddressBook({ onCountChange }: { onCountChange?: (n: number) => 
                     </div>
 
                     <div>
+                      <input type="hidden" name="country" autoComplete="country-name" value="India" />
                       <label className="block text-xs font-semibold text-[#5B4048]">
                         State *
-                        <input
-                          type="text"
+                        <select
                           name="state"
-                          autoComplete="address-level1"
-                          value={form.state}
+                          autoComplete="off"
+                          value={normalizeIndianState(form.state, form.pincode)}
                           onChange={(e) => updateField('state', e.target.value)}
-                          placeholder="Tamil Nadu"
                           className={inputBaseClass}
-                        />
+                        >
+                          <option value="">Select State / UT</option>
+                          {INDIAN_STATES_AND_UTS.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </label>
                       {fieldErrors.state && (
                         <p className="mt-1 text-xs font-medium text-[#B3263A]">{fieldErrors.state}</p>

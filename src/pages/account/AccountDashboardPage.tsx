@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -61,6 +61,9 @@ function getInitials(name: string): string {
 export function AccountDashboardPage({ initialSection = 'dashboard' }: { initialSection?: string }) {
   const section = (initialSection || 'dashboard') as AccountSection;
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const queryOrderRef = searchParams.get('order') || '';
+  const queryTopicRef = searchParams.get('topic') || '';
   const {
     user,
     authReady,
@@ -68,6 +71,7 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
     settings,
     logout,
     refreshProfile,
+    addToCart,
     showToast,
     setMobileSheetOpen,
   } = useApp();
@@ -76,6 +80,9 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [rows, setRows] = useState<any[]>([]);
   const [accountNavOpen, setAccountNavOpen] = useState(false);
+  const [orderFilter, setOrderFilter] = useState<'all' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'returned'>('all');
+  const [ordersVisibleCount, setOrdersVisibleCount] = useState(6);
+  const [buyingAgainOrderId, setBuyingAgainOrderId] = useState<number | null>(null);
   const [prefs, setPrefs] = useState({
     orderUpdates: true,
     newCollections: true,
@@ -153,7 +160,11 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
         const ordRes = await api.get('/orders');
         const ords: OrderDetail[] = ordRes.data?.orders || [];
         setOrders(ords);
-        if (ords[0] && !retOrderNumber) setRetOrderNumber(ords[0].orderNumber);
+        if (queryOrderRef && ords.some((o) => o.orderNumber === queryOrderRef)) {
+          setRetOrderNumber(queryOrderRef);
+        } else if (ords[0] && !retOrderNumber) {
+          setRetOrderNumber(ords[0].orderNumber);
+        }
       }
     } catch (err: any) {
       setMessage(err.response?.data?.error || 'Unable to load your account data.');
@@ -313,7 +324,7 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
 
   return (
     <StoreLayout fullFooter>
-      <div className={isNotificationsSubpage ? 'hidden lg:block' : ''}>
+      <div className="hidden lg:block">
         <PageBanner
           title={sectionMeta[section]?.title || 'My Account'}
           subtitle={sectionMeta[section]?.subtitle}
@@ -327,6 +338,17 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
           ]}
         />
       </div>
+
+      {!isNotificationsSubpage && (
+        <div className="lg:hidden px-3.5 pt-3 pb-2 bg-[#FCF7F2] border-b border-[#EFE3DB]">
+          <h1 className="text-[20px] font-semibold text-[#292020]">
+            {sectionMeta[section]?.title || 'My Account'}
+          </h1>
+          <p className="text-[12px] text-[#75645E] truncate">
+            {sectionMeta[section]?.subtitle}
+          </p>
+        </div>
+      )}
 
       <div className={`max-w-[1320px] mx-auto px-3.5 sm:px-6 ${isNotificationsSubpage ? 'pt-3 pb-24 lg:py-8' : 'pt-4 pb-24 lg:py-8'}`}>
         {!authReady ? (
@@ -815,86 +837,219 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
               )}
 
               {/* ===== MY ORDERS SUBPAGE ===== */}
-              {section === 'orders' && (
-                <div className="aarini-card p-6 space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-[#EFE6DF]">
-                    <h2 className="font-serif text-2xl font-semibold text-[#7A0E2E]">Order History</h2>
-                    <Link to="/track-order" className="text-xs font-semibold text-[#7A0E2E] hover:underline">
-                      Track by Order ID →
-                    </Link>
-                  </div>
-                  {loading ? (
-                    <div className="space-y-3">
-                      <div className="h-24 rounded-xl aarini-skeleton" />
-                      <div className="h-24 rounded-xl aarini-skeleton" />
-                    </div>
-                  ) : orders.length === 0 ? (
-                    <div className="py-10 text-center space-y-3">
-                      <Package className="w-8 h-8 text-[#C9A8AE] mx-auto" />
-                      <p className="text-sm text-[#5B4048]">No orders placed yet.</p>
-                      <Link to="/sarees" className="aarini-btn-primary inline-flex px-5 py-2 text-xs font-semibold">
-                        Browse Sarees
+              {section === 'orders' && (() => {
+                const filteredOrders = orders.filter((ord) => {
+                  const s = ord.orderStatus.toLowerCase();
+                  if (orderFilter === 'all') return true;
+                  if (orderFilter === 'processing') return s.includes('confirm') || s.includes('placed') || s.includes('process') || s.includes('pack') || s.includes('pending');
+                  if (orderFilter === 'shipped') return s.includes('ship') || s.includes('out for');
+                  if (orderFilter === 'delivered') return s.includes('deliver') && !s.includes('out for');
+                  if (orderFilter === 'cancelled') return s.includes('cancel') || s.includes('fail');
+                  if (orderFilter === 'returned') return s.includes('return') || s.includes('refund') || ord.refundStatus.toLowerCase() !== 'none';
+                  return true;
+                });
+                const visibleOrders = filteredOrders.slice(0, ordersVisibleCount);
+
+                const handleBuyAgain = async (ord: OrderDetail) => {
+                  if (!ord.items?.length || buyingAgainOrderId !== null) return;
+                  setBuyingAgainOrderId(ord.id);
+                  try {
+                    let addedCount = 0;
+                    for (const it of ord.items) {
+                      if (!it.productId) continue;
+                      const ok = await addToCart(it.productId, it.quantity, it.variantSnapshot || undefined, false);
+                      if (ok) addedCount += 1;
+                    }
+                    if (addedCount > 0) {
+                      navigate('/cart');
+                    }
+                  } finally {
+                    setBuyingAgainOrderId(null);
+                  }
+                };
+
+                return (
+                  <div className="rounded-xl bg-white border border-[#EAE0D8] p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE6DF]">
+                      <h2 className="text-[18px] sm:text-[20px] font-semibold text-[#292020]">
+                        Order History ({filteredOrders.length})
+                      </h2>
+                      <Link to="/track-order" className="text-xs font-semibold text-[#800E30] hover:underline">
+                        Track by Order ID →
                       </Link>
                     </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {orders.map((ord) => (
-                        <div key={ord.id} className="rounded-xl border border-[#EFE6DF] bg-[#FFFDFB] p-4 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                              <Link
-                                to={`/orders/${ord.orderNumber}`}
-                                className="font-serif text-lg font-semibold text-[#7A0E2E] hover:underline"
-                              >
-                                Order #{ord.orderNumber}
-                              </Link>
-                              <div className="text-xs text-[#6B535A]">
-                                Placed on {new Date(ord.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} •{' '}
-                                {ord.paymentMethod} ({ord.paymentStatus})
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-bold text-base text-[#7A0E2E] tabular-nums">
-                                {formatINR(ord.totalAmount)}
-                              </span>
-                              <OrderStatusBadge status={ord.orderStatus} />
-                            </div>
-                          </div>
 
-                          {ord.items && ord.items.length > 0 && (
-                            <div className="flex flex-wrap gap-3 pt-2 border-t border-[#F5ECE7]">
-                              {ord.items.map((item) => (
-                                <div key={item.id} className="flex items-center gap-2.5 bg-[#FDF4EF] rounded-lg p-2 pr-3 border border-[#EFE3DC]">
-                                  <div className="w-11 h-11 rounded overflow-hidden shrink-0">
-                                    <SareeImage src={item.imageSnapshot} alt={item.productNameSnapshot} />
-                                  </div>
-                                  <div className="text-xs">
-                                    <div className="font-semibold text-[#2D181E] line-clamp-1">{item.productNameSnapshot}</div>
-                                    <div className="text-[11px] text-[#6B535A]">
-                                      Qty {item.quantity} • {formatINR(item.lineTotal)}
-                                    </div>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F5ECE7] text-xs">
-                            <span className="text-[#6B535A]">
-                              {ord.estimatedDelivery ? `Estimated Delivery: ${ord.estimatedDelivery}` : ''}
-                            </span>
-                            <div className="flex gap-2">
-                              <Link to={`/orders/${ord.orderNumber}`} className="aarini-btn-outline px-3.5 py-1.5 font-semibold">
-                                View Details & Invoice
-                              </Link>
-                            </div>
-                          </div>
-                        </div>
+                    {/* Status Filter Chips */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                      {(
+                        [
+                          { key: 'all', label: 'All Orders' },
+                          { key: 'processing', label: 'Processing' },
+                          { key: 'shipped', label: 'Shipped' },
+                          { key: 'delivered', label: 'Delivered' },
+                          { key: 'cancelled', label: 'Cancelled' },
+                          { key: 'returned', label: 'Returned' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => {
+                            setOrderFilter(tab.key);
+                            setOrdersVisibleCount(6);
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                            orderFilter === tab.key
+                              ? 'bg-[#800E30] text-white'
+                              : 'bg-[#FCF7F2] text-[#4B3138] border border-[#E5D1BA] hover:bg-[#FAEEE7]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
                       ))}
                     </div>
-                  )}
-                </div>
-              )}
+
+                    {loading ? (
+                      <div className="space-y-3">
+                        <div className="h-24 rounded-xl aarini-skeleton" />
+                        <div className="h-24 rounded-xl aarini-skeleton" />
+                      </div>
+                    ) : filteredOrders.length === 0 ? (
+                      <div className="py-10 text-center space-y-3">
+                        <Package className="w-8 h-8 text-[#C9A8AE] mx-auto" />
+                        <p className="text-sm text-[#5B4048]">
+                          {orders.length === 0 ? 'No orders placed yet.' : 'No orders match this status filter.'}
+                        </p>
+                        {orders.length === 0 && (
+                          <Link to="/sarees" className="aarini-btn-primary inline-flex px-5 py-2 text-xs font-semibold">
+                            Browse Sarees
+                          </Link>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-3.5">
+                        {visibleOrders.map((ord) => {
+                          const s = ord.orderStatus.toLowerCase();
+                          const isDelivered = s.includes('deliver') && !s.includes('out for');
+                          const isCancelled = s.includes('cancel') || s.includes('fail');
+                          const canCancel = !isDelivered && !isCancelled && !s.includes('shipped') && !s.includes('return');
+                          const totalQty = (ord.items || []).reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+
+                          return (
+                            <div key={ord.id} className="rounded-xl border border-[#EAE0D8] bg-[#FFFDFB] p-3.5 sm:p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                <div>
+                                  <Link
+                                    to={`/order-confirmed/${ord.orderNumber}`}
+                                    className="text-[15px] font-semibold text-[#800E30] hover:underline"
+                                  >
+                                    Order #{ord.orderNumber}
+                                  </Link>
+                                  <div className="text-[12px] text-[#6B535A]">
+                                    {new Date(ord.createdAt).toLocaleDateString('en-IN', {
+                                      day: 'numeric',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })}{' '}
+                                    • {totalQty} {totalQty === 1 ? 'item' : 'items'} • {ord.paymentStatus}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                  <span className="font-bold text-[15px] text-[#292020] tabular-nums">
+                                    {formatINR(ord.totalAmount)}
+                                  </span>
+                                  <OrderStatusBadge status={ord.orderStatus} />
+                                </div>
+                              </div>
+
+                              {ord.items && ord.items.length > 0 && (
+                                <div className="flex flex-wrap gap-2.5 pt-2 border-t border-[#F5ECE7]">
+                                  {ord.items.map((item) => (
+                                    <div
+                                      key={item.id}
+                                      className="flex items-center gap-2.5 bg-[#FCF7F2] rounded-lg p-2 pr-3 border border-[#EFE3DC]"
+                                    >
+                                      <div className="w-11 h-14 rounded bg-[#F7F1EB] overflow-hidden shrink-0">
+                                        {item.imageSnapshot && (
+                                          <img
+                                            src={item.imageSnapshot}
+                                            alt={item.productNameSnapshot}
+                                            className="w-full h-full object-contain"
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="text-xs min-w-0">
+                                        <div className="font-semibold text-[#292020] line-clamp-1">
+                                          {item.productNameSnapshot}
+                                        </div>
+                                        <div className="text-[11px] text-[#6B535A]">
+                                          Qty {item.quantity} • {formatINR(item.lineTotal)}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F5ECE7] text-xs">
+                                <span className="text-[#6B535A]">
+                                  {ord.estimatedDelivery && !isCancelled ? `Est. Delivery: ${ord.estimatedDelivery}` : ''}
+                                </span>
+                                <div className="flex flex-wrap gap-2">
+                                  <Link
+                                    to={`/order-confirmed/${ord.orderNumber}`}
+                                    className="aarini-btn-outline px-3 py-1.5 text-xs font-semibold"
+                                  >
+                                    {isDelivered || isCancelled ? 'View Details & Invoice' : 'Track Order'}
+                                  </Link>
+                                  {ord.items?.some((i) => i.productId) && (
+                                    <button
+                                      type="button"
+                                      disabled={buyingAgainOrderId === ord.id}
+                                      onClick={() => void handleBuyAgain(ord)}
+                                      className="px-3 py-1.5 rounded-lg border border-[#DEC9C3] bg-white hover:bg-[#FCF7F2] text-xs font-semibold text-[#292020] disabled:opacity-50"
+                                    >
+                                      {buyingAgainOrderId === ord.id ? 'Adding...' : 'Buy Again'}
+                                    </button>
+                                  )}
+                                  {isDelivered && (
+                                    <Link
+                                      to={`/account/returns?order=${encodeURIComponent(ord.orderNumber)}`}
+                                      className="px-3 py-1.5 rounded-lg border border-[#E5D1BA] text-xs font-semibold text-[#800E30] hover:bg-[#FAEEE7]"
+                                    >
+                                      Return / Exchange
+                                    </Link>
+                                  )}
+                                  {canCancel && (
+                                    <Link
+                                      to={`/account/support?order=${encodeURIComponent(ord.orderNumber)}&topic=cancel`}
+                                      className="px-3 py-1.5 rounded-lg border border-[#F0C8C8] text-xs font-semibold text-[#B3263A] hover:bg-[#FFF2F2]"
+                                    >
+                                      Cancel
+                                    </Link>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {filteredOrders.length > visibleOrders.length && (
+                          <div className="pt-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setOrdersVisibleCount((c) => c + 6)}
+                              className="h-10 px-5 rounded-lg border border-[#800E30] text-[#800E30] text-xs font-semibold hover:bg-[#FAEEE7]"
+                            >
+                              Load More Orders ({filteredOrders.length - visibleOrders.length} remaining)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* ===== ADDRESSES SUBPAGE ===== */}
               {section === 'addresses' && (
@@ -1037,11 +1192,18 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
 
               {/* ===== SUPPORT SUBPAGE ===== */}
               {section === 'support' && (
-                <div className="aarini-card p-6 space-y-4">
+                <div className="rounded-xl bg-white border border-[#EAE0D8] p-4 sm:p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE6DF]">
-                    <h2 className="font-serif text-2xl font-semibold text-[#7A0E2E]">Customer Support Tickets</h2>
-                    <Link to="/contact-us" className="aarini-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5" /> New Support Inquiry
+                    <h2 className="text-[18px] font-semibold text-[#292020]">Customer Support Tickets</h2>
+                    <Link
+                      to={
+                        queryOrderRef
+                          ? `/contact-us?order=${encodeURIComponent(queryOrderRef)}${queryTopicRef ? `&topic=${encodeURIComponent(queryTopicRef)}` : ''}`
+                          : '/contact-us'
+                      }
+                      className="aarini-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Headphones className="w-3.5 h-3.5" /> New Support Inquiry
                     </Link>
                   </div>
                   {loading ? (
