@@ -350,7 +350,12 @@ export const ProductDetailPage: React.FC = () => {
     if (selectedVariant) {
       params.set('variant', selectedVariant);
     }
-    navigate(`/checkout?${params.toString()}`);
+    const checkoutUrl = `/checkout?${params.toString()}`;
+    if (!user) {
+      navigate(`/login?redirect=${encodeURIComponent(checkoutUrl)}`);
+      return;
+    }
+    navigate(checkoutUrl);
   };
 
   const freeShippingThreshold = Number(settings.freeShippingThreshold || 2500);

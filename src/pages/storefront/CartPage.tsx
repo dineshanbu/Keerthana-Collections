@@ -20,6 +20,7 @@ import { FreeShippingProgress } from '../../components/common/FreeShippingProgre
 
 export const CartPage: React.FC = () => {
   const {
+    user,
     cart,
     updateCartItemQty,
     removeCartItem,
@@ -80,6 +81,15 @@ export const CartPage: React.FC = () => {
     const res = await applyCoupon(couponInput.trim());
     setCouponFeedback(res);
     showToast(res.message, res.ok ? 'success' : 'error');
+  };
+
+  const proceedToCheckout = () => {
+    if (!cart || cart.items.length === 0) return;
+    if (!user) {
+      navigate(`/login?redirect=${encodeURIComponent('/checkout')}`);
+      return;
+    }
+    navigate('/checkout');
   };
 
   const subtotal = cart?.subtotal || 0;
@@ -401,10 +411,10 @@ export const CartPage: React.FC = () => {
                 <button
                   type="button"
                   disabled={cart.items.length === 0}
-                  onClick={() => navigate('/checkout')}
+                  onClick={proceedToCheckout}
                   className="w-full aarini-btn-primary py-3 text-sm font-semibold inline-flex items-center justify-center gap-2"
                 >
-                  Proceed to Checkout <ArrowRight className="w-4 h-4" />
+                  {user ? 'Proceed to Checkout' : 'Sign In to Checkout'} <ArrowRight className="w-4 h-4" />
                 </button>
                 <Link
                   to="/sarees"
@@ -432,10 +442,10 @@ export const CartPage: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => navigate('/checkout')}
+            onClick={proceedToCheckout}
             className="aarini-btn-primary h-10 px-5 text-[14px] font-semibold inline-flex items-center gap-1.5 shrink-0"
           >
-            <span>Proceed to Checkout</span>
+            <span>{user ? 'Proceed to Checkout' : 'Sign In to Buy'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>

@@ -1,14 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   Award,
   Bell,
   Camera,
   CheckCheck,
-  ChevronDown,
-  ChevronRight,
   Edit3,
   Headphones,
   Heart,
@@ -22,7 +19,6 @@ import {
   Star,
   Truck,
   User as UserIcon,
-  X,
 } from 'lucide-react';
 import { StoreLayout } from '../../components/layout/StoreLayout';
 import {
@@ -73,13 +69,11 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
     refreshProfile,
     addToCart,
     showToast,
-    setMobileSheetOpen,
   } = useApp();
 
   const [orders, setOrders] = useState<OrderDetail[]>([]);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [rows, setRows] = useState<any[]>([]);
-  const [accountNavOpen, setAccountNavOpen] = useState(false);
   const [orderFilter, setOrderFilter] = useState<'all' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'returned'>('all');
   const [ordersVisibleCount, setOrdersVisibleCount] = useState(6);
   const [buyingAgainOrderId, setBuyingAgainOrderId] = useState<number | null>(null);
@@ -301,24 +295,6 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
   };
 
   const firstName = user?.fullName?.split(' ')[0] || 'Guest';
-  const activeNavItem = sidebarItems.find((item) => item.key === section) || sidebarItems[0];
-
-  useEffect(() => {
-    setAccountNavOpen(false);
-  }, [section]);
-
-  useEffect(() => {
-    setMobileSheetOpen(accountNavOpen);
-    if (accountNavOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-      setMobileSheetOpen(false);
-    };
-  }, [accountNavOpen, setMobileSheetOpen]);
 
   const isNotificationsSubpage = section === 'notifications';
 
@@ -377,37 +353,33 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
-            {/* Left Vertical Sidebar (mobile nav card unmounted on notifications subpage for dedicated compact header) */}
+            {/* Left Vertical Sidebar / Mobile Single-Tap Pill Tabs */}
             <aside className={isNotificationsSubpage ? 'hidden lg:block lg:col-span-3' : 'lg:col-span-3'}>
-              {/* Mobile Compact Account Navigation Dropdown Card */}
+              {/* Mobile Direct Single-Tap Horizontal Section Tabs (replaces confusing modal dropdown) */}
               {!isNotificationsSubpage && (
-              <div className="lg:hidden">
-                <button
-                  type="button"
-                  data-account-nav-trigger="true"
-                  aria-haspopup="dialog"
-                  aria-expanded={accountNavOpen}
-                  onClick={() => setAccountNavOpen(true)}
-                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-[15px] bg-[#FFFBF6] border border-[#E5D1BA] shadow-[0_4px_14px_rgba(90,45,25,0.06)] active:scale-[0.99] transition-all text-left"
+                <nav
+                  aria-label="Account sections"
+                  data-account-mobile-tabs="true"
+                  className="lg:hidden -mx-3.5 px-3.5 overflow-x-auto no-scrollbar flex items-center gap-2 pb-1"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-10 h-10 rounded-xl bg-[#FAEEE7] border border-[#EBD2C7] text-[#800E30] flex items-center justify-center shrink-0">
-                      {activeNavItem.icon}
-                    </span>
-                    <div className="min-w-0">
-                      <span className="block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#75645E]">
-                        My Account
-                      </span>
-                      <span className="block font-serif text-[17px] font-bold text-[#800E30] leading-snug truncate">
-                        {activeNavItem.label}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="w-8 h-8 rounded-full bg-[#FAEEE7] text-[#800E30] flex items-center justify-center shrink-0">
-                    <ChevronDown className="w-4 h-4" />
-                  </span>
-                </button>
-              </div>
+                  {sidebarItems.map((item) => {
+                    const active = item.key === section;
+                    return (
+                      <Link
+                        key={item.key}
+                        to={item.to}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[12.5px] whitespace-nowrap shrink-0 border transition-colors ${
+                          active
+                            ? 'bg-[#800E30] border-[#800E30] text-white font-semibold shadow-2xs'
+                            : 'bg-white border-[#E5D1BA] text-[#3B232A] font-medium hover:bg-[#FAEEE7] hover:text-[#800E30]'
+                        }`}
+                      >
+                        <span className={active ? 'text-[#F6E1B7]' : 'text-[#800E30]'}>{item.icon}</span>
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </nav>
               )}
 
               {/* Desktop Sidebar Card */}
@@ -513,13 +485,20 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
                         </div>
                       </div>
 
-                      <div className="shrink-0">
+                      <div className="shrink-0 flex flex-wrap items-center gap-2">
                         <Link
                           to="/account/profile"
                           className="aarini-btn-outline inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold"
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Edit Profile
                         </Link>
+                        <button
+                          type="button"
+                          onClick={() => void logout().then(() => navigate('/'))}
+                          className="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#F3D7D9] bg-[#FFF8F8] text-xs font-semibold text-[#B3263A] hover:bg-[#FFE9EA] transition-colors cursor-pointer"
+                        >
+                          <LogOut className="w-3.5 h-3.5" /> Log Out
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1237,108 +1216,6 @@ export function AccountDashboardPage({ initialSection = 'dashboard' }: { initial
         )}
       </div>
 
-      {/* Mobile Account Navigation Bottom Sheet */}
-      <AnimatePresence>
-        {accountNavOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Account navigation menu"
-            data-account-nav-sheet="true"
-            className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end"
-          >
-            <motion.button
-              type="button"
-              aria-label="Close account navigation menu"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={() => setAccountNavOpen(false)}
-              className="absolute inset-0 bg-[#2B151B]/45 backdrop-blur-[3px]"
-            />
-
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="relative bg-[#FCF7F2] rounded-t-[24px] border-t border-[#E5D1BA] shadow-[0_-10px_36px_rgba(70,25,30,0.22)] max-h-[82vh] flex flex-col overflow-hidden"
-            >
-              <div className="w-10 h-1 rounded-full bg-[#D8BFA9] mx-auto mt-2.5 mb-1 shrink-0" />
-              <div className="flex items-center justify-between px-5 py-3 border-b border-[#EFE3DB]">
-                <div>
-                  <h2 className="font-serif text-lg font-bold text-[#800E30]">My Account</h2>
-                  <p className="text-[11px] text-[#75645E]">Select a section to view</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAccountNavOpen(false)}
-                  aria-label="Close menu"
-                  className="w-9 h-9 rounded-full bg-[#FAEEE7] text-[#800E30] flex items-center justify-center hover:bg-[#F3DED3]"
-                >
-                  <X className="w-4.5 h-4.5" />
-                </button>
-              </div>
-
-              <nav
-                aria-label="Mobile account sections"
-                className="overflow-y-auto px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-1.5"
-              >
-                {sidebarItems.map((item) => {
-                  const active = item.key === section;
-                  return (
-                    <Link
-                      key={item.key}
-                      to={item.to}
-                      onClick={() => setAccountNavOpen(false)}
-                      className={`flex items-center justify-between gap-3 px-3.5 py-3 rounded-[13px] border text-sm transition-colors ${
-                        active
-                          ? 'bg-[#FAEEE7] border-[#D9B7AA] text-[#800E30] font-semibold shadow-xs'
-                          : 'bg-white/85 border-[#EFE3DB] text-[#3B232A] hover:bg-[#FAEEE7]/55'
-                      }`}
-                    >
-                      <span className="flex items-center gap-3 min-w-0">
-                        <span
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                            active ? 'bg-white text-[#800E30] shadow-2xs' : 'bg-[#FAF3EE] text-[#7A0E2E]'
-                          }`}
-                        >
-                          {item.icon}
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {active ? (
-                        <span className="text-[10.5px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-white text-[#800E30] border border-[#E5C9BE] shrink-0">
-                          Active
-                        </span>
-                      ) : (
-                        <ChevronRight className="w-4 h-4 text-[#B59A93] shrink-0" />
-                      )}
-                    </Link>
-                  );
-                })}
-
-                <div className="pt-2.5 mt-2 border-t border-[#EFE3DB]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountNavOpen(false);
-                      void logout().then(() => navigate('/'));
-                    }}
-                    className="w-full flex items-center gap-3 px-3.5 py-3 rounded-[13px] border border-[#F3D7D9] bg-[#FFF8F8] text-sm font-semibold text-[#B3263A] hover:bg-[#FFE9EA] transition-colors text-left"
-                  >
-                    <span className="w-8 h-8 rounded-lg bg-white text-[#B3263A] flex items-center justify-center shrink-0">
-                      <LogOut className="w-4 h-4" />
-                    </span>
-                    <span>Log Out</span>
-                  </button>
-                </div>
-              </nav>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </StoreLayout>
   );
 }

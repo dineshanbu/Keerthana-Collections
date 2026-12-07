@@ -124,6 +124,10 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
 
   const rawRedirect = params.get('redirect') || '';
   const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/account';
+  const redirectQuery = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+    ? `?redirect=${encodeURIComponent(safeRedirect)}`
+    : '';
+  const isCheckoutRedirect = safeRedirect.startsWith('/checkout');
   const urlToken = params.get('token') || '';
 
   useEffect(() => {
@@ -663,6 +667,11 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
                   <p className="text-xs sm:text-[13px] text-[#6B535A] leading-relaxed">
                     {subtitles[initialMode]}
                   </p>
+                  {isCheckoutRedirect && ['login', 'register', 'otp'].includes(initialMode) && (
+                    <div className="mt-2 rounded-lg bg-[#FAF3EB] border border-[#E5D1BA] px-3 py-2 text-xs text-[#5B4048]">
+                      Sign in or create an account to continue to checkout. Your cart items are safely preserved.
+                    </div>
+                  )}
                 </div>
 
                 {/* Google Sign-In Section — strictly hidden when not configured/enabled */}
@@ -1004,14 +1013,14 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
                   {initialMode === 'login' ? (
                     <span>
                       New to Keerthana Collections?{' '}
-                      <Link to="/register" className="font-semibold text-[#800E30] hover:underline">
+                      <Link to={`/register${redirectQuery}`} className="font-semibold text-[#800E30] hover:underline">
                         Create an account
                       </Link>
                     </span>
                   ) : (
                     <span>
                       Already have an account?{' '}
-                      <Link to="/login" className="font-semibold text-[#800E30] hover:underline">
+                      <Link to={`/login${redirectQuery}`} className="font-semibold text-[#800E30] hover:underline">
                         Sign in
                       </Link>
                     </span>
@@ -1019,7 +1028,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
 
                   <div className="flex flex-wrap gap-3 text-[#800E30] font-medium">
                     {initialMode !== 'otp' && (
-                      <Link to="/otp-login" className="hover:underline">
+                      <Link to={`/otp-login${redirectQuery}`} className="hover:underline">
                         Mobile OTP
                       </Link>
                     )}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -108,6 +108,7 @@ export function CheckoutPage() {
   const {
     cart,
     user,
+    authReady,
     settings,
     paymentConfig,
     refreshCart,
@@ -116,6 +117,7 @@ export function CheckoutPage() {
     setMobileSheetOpen,
   } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const buyNowFlag = searchParams.get('buyNow') === '1';
   const buyNowProductId = Number(searchParams.get('productId') || 0);
@@ -251,12 +253,20 @@ export function CheckoutPage() {
   );
 
   useEffect(() => {
+    if (authReady && !user) {
+      const target = `${location.pathname}${location.search}`;
+      navigate(`/login?redirect=${encodeURIComponent(target)}`, { replace: true });
+    }
+  }, [authReady, user, location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    if (authReady && !user) return;
     if (isBuyNowMode) {
       void loadBuyNowSummary(deliveryMethod, buyNowCoupon ?? undefined);
     } else {
       void refreshCart(deliveryMethod);
     }
-  }, [deliveryMethod, isBuyNowMode, loadBuyNowSummary, refreshCart]);
+  }, [authReady, user, deliveryMethod, isBuyNowMode, loadBuyNowSummary, refreshCart]);
 
   const activeCart = isBuyNowMode ? buyNowCart : cart;
 
@@ -691,7 +701,12 @@ export function CheckoutPage() {
       </div>
 
       <main className="max-w-[1320px] mx-auto px-3 sm:px-6 pt-3 pb-28 lg:py-8">
-        {isBuyNowMode && buyNowLoading ? (
+        {!authReady || !user ? (
+          <div className="aarini-card p-10 text-center space-y-3 max-w-lg mx-auto bg-[#FFFBF6]">
+            <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#800E30]" />
+            <p className="text-sm text-[#6B535A]">Redirecting to sign in to complete your purchase...</p>
+          </div>
+        ) : isBuyNowMode && buyNowLoading ? (
           <div className="aarini-card p-10 text-center space-y-3 max-w-lg mx-auto bg-[#FFFBF6]">
             <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#800E30]" />
             <p className="text-sm text-[#6B535A]">Preparing your express checkout...</p>

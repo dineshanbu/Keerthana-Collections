@@ -9,13 +9,16 @@ import {
   Instagram,
   Home,
   LayoutGrid,
+  LogOut,
   Mail,
   MapPin,
   Minus,
+  Package,
   Phone,
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   Trash2,
@@ -149,6 +152,156 @@ const DesktopCategoriesDropdown: React.FC<{
                 {cat.name}
               </Link>
             ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const AccountProfileDropdown: React.FC = () => {
+  const { user, logout } = useApp();
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  if (!user) {
+    return (
+      <Link
+        to="/login"
+        aria-label="Sign In"
+        className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-lg lg:border lg:border-[#DEC9C3] lg:bg-white/90 text-[15px] font-semibold text-[#3B232A] lg:text-[#800E30] hover:bg-[#FAEEE7] lg:hover:border-[#800E30] transition-colors whitespace-nowrap shrink-0 lg:shadow-2xs"
+      >
+        <UserIcon className="w-[21px] h-[21px] lg:w-5 lg:h-5" strokeWidth={1.85} />
+        <span className="hidden lg:inline">Sign In</span>
+      </Link>
+    );
+  }
+
+  const isAdmin = ['admin', 'super_admin', 'manager'].includes(user.role);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        data-profile-menu-trigger="true"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Account menu"
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex items-center justify-center gap-2 w-10 h-10 lg:w-auto lg:h-auto lg:px-3.5 lg:py-2 rounded-lg lg:border text-[15px] font-semibold transition-colors whitespace-nowrap shrink-0 lg:shadow-2xs cursor-pointer ${
+          open
+            ? 'bg-[#FAEEE7] text-[#800E30] lg:border-[#800E30]'
+            : 'text-[#3B232A] lg:text-[#800E30] lg:border-[#DEC9C3] lg:bg-white/95 hover:bg-[#FAEEE7] lg:hover:border-[#800E30]'
+        }`}
+      >
+        <UserIcon className="w-[21px] h-[21px] lg:w-[19px] lg:h-[19px]" strokeWidth={1.9} />
+        <span className="hidden lg:inline max-w-[110px] truncate">{user.fullName.split(' ')[0]}</span>
+        <ChevronDown
+          className={`hidden lg:inline w-4 h-4 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          strokeWidth={2}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          data-profile-menu="true"
+          className="absolute right-0 top-full mt-2 w-60 rounded-xl bg-white border border-[#DEC9C3] shadow-[0_14px_34px_rgba(41,32,32,0.16)] py-1.5 z-[80] font-sans text-[#292020]"
+        >
+          <div className="px-3.5 py-2.5 border-b border-[#EFE3DB] bg-[#FCF7F2]/60">
+            <div className="text-[13px] font-semibold text-[#292020] truncate">{user.fullName}</div>
+            <div className="text-[11px] text-[#75645E] truncate">{user.email}</div>
+          </div>
+
+          <div className="py-1">
+            <Link
+              to="/account"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 px-3.5 py-2 text-[13.5px] font-medium hover:bg-[#FAEEE7] hover:text-[#800E30] transition-colors"
+            >
+              <UserIcon className="w-4 h-4 text-[#800E30] shrink-0" />
+              <span>My Account</span>
+            </Link>
+            <Link
+              to="/account/orders"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 px-3.5 py-2 text-[13.5px] font-medium hover:bg-[#FAEEE7] hover:text-[#800E30] transition-colors"
+            >
+              <Package className="w-4 h-4 text-[#800E30] shrink-0" />
+              <span>My Orders</span>
+            </Link>
+            <Link
+              to="/wishlist"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 px-3.5 py-2 text-[13.5px] font-medium hover:bg-[#FAEEE7] hover:text-[#800E30] transition-colors"
+            >
+              <Heart className="w-4 h-4 text-[#800E30] shrink-0" />
+              <span>Wishlist</span>
+            </Link>
+            <Link
+              to="/account/addresses"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 px-3.5 py-2 text-[13.5px] font-medium hover:bg-[#FAEEE7] hover:text-[#800E30] transition-colors"
+            >
+              <MapPin className="w-4 h-4 text-[#800E30] shrink-0" />
+              <span>Saved Addresses</span>
+            </Link>
+            {isAdmin && (
+              <Link
+                to="/admin"
+                role="menuitem"
+                onClick={() => setOpen(false)}
+                className="flex items-center gap-2.5 px-3.5 py-2 text-[13.5px] font-semibold text-[#800E30] hover:bg-[#FAEEE7] transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Admin Panel</span>
+              </Link>
+            )}
+          </div>
+
+          <div className="border-t border-[#EFE3DB] mt-0.5 pt-1.5 px-1.5">
+            <button
+              type="button"
+              role="menuitem"
+              data-profile-logout-btn="true"
+              onClick={async () => {
+                setOpen(false);
+                await logout();
+                navigate('/');
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13.5px] font-semibold text-[#B3263A] bg-[#FFF7F7] hover:bg-[#FFE9EB] transition-colors text-left cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Log Out</span>
+            </button>
           </div>
         </div>
       )}
@@ -388,14 +541,7 @@ export const StoreLayout: React.FC<{
           )}
         </button>
 
-        <Link
-          to={user ? '/account' : '/login'}
-          aria-label={user ? 'My Account' : 'Sign In'}
-          className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-lg lg:border lg:border-[#DEC9C3] lg:bg-white/90 text-[15px] font-semibold text-[#3B232A] lg:text-[#800E30] hover:bg-[#FAEEE7] lg:hover:border-[#800E30] transition-colors whitespace-nowrap shrink-0 lg:shadow-2xs"
-        >
-          <UserIcon className="w-[21px] h-[21px] lg:w-5 lg:h-5" strokeWidth={1.85} />
-          <span className="hidden lg:inline">{user ? user.fullName.split(' ')[0] : 'Sign In'}</span>
-        </Link>
+        <AccountProfileDropdown />
       </div>
     </div>
   );
@@ -519,7 +665,7 @@ export const StoreLayout: React.FC<{
       )}
 
       {/* Sticky Compact Mobile Header + Desktop Static Top Header */}
-      <header className="sticky top-0 lg:relative z-40 bg-[#FFFDFB]/98 backdrop-blur-md border-b border-[#EBD9CF] no-print">
+      <header className="sticky top-0 lg:relative z-[45] bg-[#FFFDFB]/98 backdrop-blur-md border-b border-[#EBD9CF] no-print">
         {renderHeaderContent(false)}
       </header>
 
@@ -539,7 +685,7 @@ export const StoreLayout: React.FC<{
             exit={{ y: -18, opacity: 0 }}
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             data-sticky-glass="true"
-            className="hidden lg:block fixed top-3 inset-x-6 lg:inset-x-8 z-40 max-w-[1440px] mx-auto rounded-2xl border border-[#E6CFC2]/75 shadow-[0_12px_34px_rgba(85,30,22,0.13)] no-print"
+            className="hidden lg:block fixed top-3 inset-x-6 lg:inset-x-8 z-[45] max-w-[1440px] mx-auto rounded-2xl border border-[#E6CFC2]/75 shadow-[0_12px_34px_rgba(85,30,22,0.13)] no-print"
             style={{
               background:
                 'linear-gradient(105deg, rgba(255,252,248,0.84) 0%, rgba(252,244,235,0.80) 52%, rgba(250,238,231,0.85) 100%)',
@@ -1075,11 +1221,11 @@ export const StoreLayout: React.FC<{
                       View Cart
                     </Link>
                     <Link
-                      to="/checkout"
+                      to={user ? '/checkout' : `/login?redirect=${encodeURIComponent('/checkout')}`}
                       onClick={() => setCartDrawerOpen(false)}
                       className="aarini-btn-primary py-2.5 text-xs font-semibold text-center"
                     >
-                      Checkout
+                      {user ? 'Checkout' : 'Sign In & Buy'}
                     </Link>
                   </div>
                 </div>
