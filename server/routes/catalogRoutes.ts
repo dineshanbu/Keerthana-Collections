@@ -111,6 +111,10 @@ router.get('/products', optionalAuth, async (req: AuthRequest, res) => {
     const featured = req.query.featured === 'true';
     const newArrival = req.query.newArrival === 'true';
     const bestseller = req.query.bestseller === 'true';
+    const idsFilter = String(req.query.ids || '')
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
     const sort = String(req.query.sort || 'featured');
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(48, Math.max(1, Number(req.query.limit || 12)));
@@ -350,6 +354,7 @@ router.get('/products', optionalAuth, async (req: AuthRequest, res) => {
       if (featured && !p.isFeatured) return false;
       if (newArrival && !p.isNewArrival) return false;
       if (bestseller && !p.isBestseller) return false;
+      if (idsFilter.length > 0 && !idsFilter.includes(p.id)) return false;
       return true;
     });
 

@@ -373,7 +373,7 @@ router.post('/verify-email-otp', async (req, res) => {
       fullName: activatedUser.fullName,
       role: activatedUser.role,
     });
-    await issueRefreshSession(res, activatedUser.id);
+    await issueRefreshSession(res, activatedUser.id, req, Boolean(req.body?.rememberMe));
 
     const appUrl = process.env.APP_URL || 'http://localhost:5000';
     await queueTemplateEmail({
@@ -451,7 +451,7 @@ router.post('/login', async (req, res) => {
       fullName: user.fullName,
       role: user.role,
     });
-    await issueRefreshSession(res, user.id);
+    await issueRefreshSession(res, user.id, req, Boolean(req.body?.rememberMe));
     const analyticsSession = String(req.headers['x-analytics-session'] || '').slice(0, 100);
     if (analyticsSession) {
       await db.insert(storefrontAnalyticsEvents).values({
@@ -682,7 +682,7 @@ async function finalizeGoogleUserSession(
     fullName: user.fullName,
     role: user.role,
   });
-  await issueRefreshSession(res, user.id, req);
+  await issueRefreshSession(res, user.id, req, Boolean(req.body?.rememberMe));
 
   if (isNewCustomer) {
     const appUrl = process.env.APP_URL || 'http://localhost:5000';
@@ -858,13 +858,74 @@ router.post('/google', async (req, res) => {
   }
 });
 
+function isMobileOtpServiceConfigured(): boolean {
+  return Boolean(String(process.env.SMS_PROVIDER_API_KEY || '').trim());
+}
+
+function normalizePhoneWithCountry(rawPhone: unknown, rawCountryCode: unknown): string {
+  const digits = String(rawPhone || '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  if (String(rawPhone || '').trim().startsWith('+')) {
+    return `+${digits}`;
+  }
+  const ccDigits = String(rawCountryCode || '+91').replace(/[^\d]/g, '') || '91';
+  if (digits.length === 10) return `+${ccDigits}${digits}`;
+  return `+${digits}`;
+}
+
+// GET /api/v1/auth/otp-config
+router.get('/otp-config', (_req, res) => {
+  const configured = isMobileOtpServiceConfigured();
+  return res.json({
+    success: true,
+    enabled: configured,
+    configured,
+    defaultCountryCode: '+91',
+  });
+});
+
 // POST /api/v1/auth/otp/request
 router.post('/otp/request', async (req, res) => {
   try {
-    const phone = String(req.body?.phone || '').replace(/\s+/g, '').trim();
-    if (phone.length < 10) {
+    const configured = isMobileOtpServiceConfigured();
+    if (!configured && process.env.NODE_ENV === 'production') {
+      return res.status(503).json({
+        success: false,
+        error: 'Mobile OTP sign-in is currently unavailable. Please sign in with email or Google.',
+      });
+    }
+
+    const phone = normalizePhoneWithCountry(req.body?.phone, req.body?.countryCode);
+    const digitsOnly = phone.replace(/[^\d]/g, '');
+    if (digitsOnly.length < 10 || digitsOnly.length > 15) {
       return res.status(400).json({ success: false, error: 'Enter a valid 10-digit mobile number.' });
     }
+
+    const windowStart = new Date(Date.now() - 30 * 60 * 1000);
+    const recentOtps = await db
+      .select()
+      .from(otpVerifications)
+      .where(and(eq(otpVerifications.phone, phone), gt(otpVerifications.createdAt, windowStart)))
+      .orderBy(desc(otpVerifications.createdAt));
+
+    if (recentOtps[0]) {
+      const elapsedMs = Date.now() - new Date(recentOtps[0].createdAt).getTime();
+      if (elapsedMs < 60_000) {
+        const waitSec = Math.ceil((60_000 - elapsedMs) / 1000);
+        return res.status(429).json({
+          success: false,
+          error: `Please wait ${waitSec} seconds before requesting another OTP.`,
+          cooldownSeconds: waitSec,
+        });
+      }
+    }
+    if (recentOtps.length >= 5) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many OTP requests. Please try again after 30 minutes.',
+      });
+    }
+
     const code = String(crypto.randomInt(100000, 999999));
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await db.insert(otpVerifications).values({
@@ -873,13 +934,14 @@ router.post('/otp/request', async (req, res) => {
       expiresAt,
     });
 
-    const isTestMode = !process.env.SMS_PROVIDER_API_KEY;
     return res.json({
       success: true,
-      message: isTestMode
-        ? 'Test-mode OTP generated (valid for 10 minutes).'
-        : 'Verification OTP sent to your mobile number.',
-      devOtpPreview: isTestMode ? code : undefined,
+      maskedPhone: `${phone.slice(0, 3)}••••${phone.slice(-4)}`,
+      expiresInSeconds: 600,
+      cooldownSeconds: 60,
+      message: configured
+        ? 'Verification OTP sent to your mobile number.'
+        : 'Test-mode OTP generated (valid for 10 minutes).',
     });
   } catch (err) {
     console.error('OTP request error:', err);
@@ -890,9 +952,12 @@ router.post('/otp/request', async (req, res) => {
 // POST /api/v1/auth/otp/verify
 router.post('/otp/verify', async (req, res) => {
   try {
-    const phone = String(req.body?.phone || '').replace(/\s+/g, '').trim();
-    const otp = String(req.body?.otp || '').trim();
+    const phone = normalizePhoneWithCountry(req.body?.phone, req.body?.countryCode);
+    const otp = String(req.body?.otp || '').replace(/\s+/g, '').trim();
     const fullName = String(req.body?.fullName || '').trim();
+    if (!phone || !/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ success: false, error: 'Enter your 6-digit OTP code.' });
+    }
 
     const [record] = await db
       .select()
@@ -930,21 +995,24 @@ router.post('/otp/verify', async (req, res) => {
     if (!user) {
       const cleanDigits = phone.replace(/[^0-9]/g, '');
       const fallbackEmail = `guest.${cleanDigits}@keerthanacollections.in`;
-      const [created] = await db
-        .insert(users)
-        .values({
-          email: fallbackEmail,
-          fullName: fullName || `Keerthana Guest ${cleanDigits.slice(-4)}`,
-          phone,
-          role: 'customer',
-          loyaltyTier: 'Bronze',
-        })
-        .returning();
-      user = created;
-      await db
-        .insert(notificationPreferences)
-        .values({ userId: user.id })
-        .onConflictDoNothing({ target: notificationPreferences.userId });
+      [user] = await db.select().from(users).where(eq(users.email, fallbackEmail)).limit(1);
+      if (!user) {
+        const [created] = await db
+          .insert(users)
+          .values({
+            email: fallbackEmail,
+            fullName: fullName || `Keerthana Customer ${cleanDigits.slice(-4)}`,
+            phone,
+            role: 'customer',
+            loyaltyTier: 'Bronze',
+          })
+          .returning();
+        user = created;
+        await db
+          .insert(notificationPreferences)
+          .values({ userId: user.id })
+          .onConflictDoNothing({ target: notificationPreferences.userId });
+      }
     }
 
     if (!user.isActive) return res.status(403).json({ success: false, error: 'This account is inactive.' });
@@ -954,7 +1022,7 @@ router.post('/otp/verify', async (req, res) => {
       fullName: user.fullName,
       role: user.role,
     });
-    await issueRefreshSession(res, user.id);
+    await issueRefreshSession(res, user.id, req, Boolean(req.body?.rememberMe));
 
     return res.json({ success: true, accessToken, user: serializeUser(user) });
   } catch (err) {

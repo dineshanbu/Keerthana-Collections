@@ -83,11 +83,13 @@ interface AppContextValue {
   recentlyViewedIds: number[];
   recordRecentlyViewed: (productId: number) => void;
   updateCartItemQty: (itemId: number, quantity: number) => Promise<void>;
+  updateCartItemVariant: (itemId: number, variantLabel: string) => Promise<boolean>;
   removeCartItem: (itemId: number) => Promise<void>;
-  toggleSaveForLater: (itemId: number, saved: boolean) => Promise<void>;
+  toggleSaveForLater: (itemId: number, saved: boolean) => Promise<boolean>;
+  updatingCartItemIds: number[];
   clearCart: () => Promise<void>;
   applyCoupon: (code: string) => Promise<{ ok: boolean; message: string }>;
-  saveGiftNote: (note: string) => Promise<void>;
+  saveGiftNote: (note: string) => Promise<boolean>;
   toggleWishlist: (productId: number) => Promise<void>;
   refreshStorefront: () => Promise<void>;
 }
@@ -195,6 +197,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [addingToCartIds, setAddingToCartIds] = useState<number[]>([]);
   const addingCartLockRef = useRef<Set<number>>(new Set());
+  const [updatingCartItemIds, setUpdatingCartItemIds] = useState<number[]>([]);
+  const updatingCartLockRef = useRef<Set<number>>(new Set());
   const [variantSheetProduct, setVariantSheetProduct] = useState<Product | null>(null);
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<number[]>(() => {
     try {
@@ -676,11 +680,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateCartItemQty = useCallback(
     async (itemId: number, quantity: number) => {
+      if (updatingCartLockRef.current.has(itemId)) return;
+      updatingCartLockRef.current.add(itemId);
+      setUpdatingCartItemIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
       try {
         const { data } = await api.patch(`/cart/items/${itemId}`, { quantity });
-        if (data?.success) setCart(data.cart);
+        if (data?.success) {
+          setCart(data.cart);
+          if (data.notice) showToast(data.notice, 'warning');
+        }
       } catch (err: any) {
         showToast(err?.response?.data?.error || 'Could not update quantity.', 'error');
+      } finally {
+        updatingCartLockRef.current.delete(itemId);
+        setUpdatingCartItemIds((prev) => prev.filter((id) => id !== itemId));
+      }
+    },
+    [showToast]
+  );
+
+  const updateCartItemVariant = useCallback(
+    async (itemId: number, variantLabel: string) => {
+      if (updatingCartLockRef.current.has(itemId)) return false;
+      updatingCartLockRef.current.add(itemId);
+      setUpdatingCartItemIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
+      try {
+        const { data } = await api.patch(`/cart/items/${itemId}`, { variantLabel });
+        if (data?.success) {
+          setCart(data.cart);
+          showToast('Saree finishing option updated', 'success');
+          return true;
+        }
+        return false;
+      } catch (err: any) {
+        showToast(err?.response?.data?.error || 'Could not update option.', 'error');
+        return false;
+      } finally {
+        updatingCartLockRef.current.delete(itemId);
+        setUpdatingCartItemIds((prev) => prev.filter((id) => id !== itemId));
       }
     },
     [showToast]
@@ -688,6 +725,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const removeCartItem = useCallback(
     async (itemId: number) => {
+      if (updatingCartLockRef.current.has(itemId)) return;
+      updatingCartLockRef.current.add(itemId);
+      setUpdatingCartItemIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
       try {
         const { data } = await api.delete(`/cart/items/${itemId}`);
         if (data?.success) {
@@ -696,6 +736,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch {
         showToast('Failed to remove item', 'error');
+      } finally {
+        updatingCartLockRef.current.delete(itemId);
+        setUpdatingCartItemIds((prev) => prev.filter((id) => id !== itemId));
       }
     },
     [showToast]
@@ -703,14 +746,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleSaveForLater = useCallback(
     async (itemId: number, saved: boolean) => {
+      if (updatingCartLockRef.current.has(itemId)) return false;
+      updatingCartLockRef.current.add(itemId);
+      setUpdatingCartItemIds((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
       try {
         const { data } = await api.patch(`/cart/items/${itemId}`, { savedForLater: saved });
         if (data?.success) {
           setCart(data.cart);
-          showToast(saved ? 'Saved for later' : 'Moved back to cart', 'info');
+          showToast(
+            data.notice || (saved ? 'Saved for later' : 'Moved back to cart'),
+            data.notice ? 'warning' : 'info'
+          );
+          return true;
         }
-      } catch {
-        showToast('Could not update item', 'error');
+        return false;
+      } catch (err: any) {
+        showToast(err?.response?.data?.error || 'Could not update item', 'error');
+        return false;
+      } finally {
+        updatingCartLockRef.current.delete(itemId);
+        setUpdatingCartItemIds((prev) => prev.filter((id) => id !== itemId));
       }
     },
     [showToast]
@@ -744,9 +799,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const saveGiftNote = useCallback(async (giftNote: string) => {
     try {
       const { data } = await api.patch('/cart/gift-note', { giftNote });
-      if (data?.success) setCart(data.cart);
+      if (data?.success) {
+        setCart(data.cart);
+        return true;
+      }
+      return false;
     } catch {
-      // ignore
+      return false;
     }
   }, []);
 
@@ -822,8 +881,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recentlyViewedIds,
         recordRecentlyViewed,
         updateCartItemQty,
+        updateCartItemVariant,
         removeCartItem,
         toggleSaveForLater,
+        updatingCartItemIds,
         clearCart,
         applyCoupon,
         saveGiftNote,

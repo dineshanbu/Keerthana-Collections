@@ -313,10 +313,11 @@ export const StoreLayout: React.FC<{
   children: React.ReactNode;
   fullFooter?: boolean;
   compactFooter?: boolean;
+  cartMinimalFooter?: boolean;
   hideMobileSearch?: boolean;
   hideMobileBottomNav?: boolean;
   headerVariant?: 'default' | 'product';
-}> = ({ children, fullFooter = false, compactFooter = false, hideMobileSearch, hideMobileBottomNav, headerVariant = 'default' }) => {
+}> = ({ children, fullFooter = false, compactFooter = false, cartMinimalFooter = false, hideMobileSearch, hideMobileBottomNav, headerVariant = 'default' }) => {
   const {
     user,
     cart,
@@ -747,7 +748,7 @@ export const StoreLayout: React.FC<{
 
         <div
           className={`max-w-[1440px] mx-auto px-3.5 sm:px-8 ${
-            compactFooter ? 'pt-3.5 sm:pt-8' : 'pt-5 sm:pt-9'
+            compactFooter || cartMinimalFooter ? 'pt-3.5 sm:pt-8' : 'pt-5 sm:pt-9'
           } lg:pb-5 relative ${
             shouldHideMobileBottomNav
               ? 'pb-[calc(5.8rem+env(safe-area-inset-bottom))]'
@@ -883,8 +884,21 @@ export const StoreLayout: React.FC<{
                 </div>
               </div>
 
-              {/* Compact Mobile Accordion Footer (collapsed by default) */}
-              <div className={`lg:hidden ${compactFooter ? 'space-y-1.5 pb-2' : 'space-y-2 pb-3'} border-b border-white/15`}>
+              {/* Mobile Trust Footer on Cart Page vs Standard Accordion Footer */}
+              {cartMinimalFooter ? (
+                <div
+                  data-cart-mobile-trust-footer="true"
+                  className="lg:hidden flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/15 text-[12px] text-[#F8E7E3]/92"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#F6E1B7]">
+                    <ShieldCheck className="w-4 h-4 shrink-0" /> Secure Checkout
+                  </span>
+                  <Link to="/contact-us" className="text-[#F6E1B7] font-semibold underline underline-offset-2">
+                    Help &amp; Support
+                  </Link>
+                </div>
+              ) : (
+                <div className={`lg:hidden ${compactFooter ? 'space-y-1.5 pb-2' : 'space-y-2 pb-3'} border-b border-white/15`}>
                 <div className="flex items-center justify-between gap-2 pb-1">
                   <AariniLogo variant="dark" size="sm" />
                   <div className="flex items-center gap-2 shrink-0">
@@ -1034,7 +1048,8 @@ export const StoreLayout: React.FC<{
                     </div>
                   );
                 })}
-              </div>
+                </div>
+              )}
             </>
           )}
 
@@ -1281,7 +1296,7 @@ export const StoreLayout: React.FC<{
                       onClick={() => setCartDrawerOpen(false)}
                       className="aarini-btn-primary py-2.5 text-xs font-semibold text-center"
                     >
-                      {user ? 'Checkout' : 'Sign In & Buy'}
+                      Proceed to Checkout
                     </Link>
                   </div>
                 </div>
@@ -1291,8 +1306,9 @@ export const StoreLayout: React.FC<{
         )}
       </AnimatePresence>
 
-      {/* Floating Bottom-Right Actions (hidden on checkout/product detail on mobile & when drawers open) */}
+      {/* Floating Bottom-Right Actions (hidden on checkout/cart/product mobile & when drawers open) */}
       {location.pathname !== '/checkout' &&
+        location.pathname !== '/cart' &&
         !mobileSheetOpen &&
         !mobileMenuOpen &&
         !cartDrawerOpen &&

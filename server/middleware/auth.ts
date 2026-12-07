@@ -65,13 +65,19 @@ function isSecureRequest(req?: Request): boolean {
   return Boolean(process.env.APP_URL?.startsWith('https://'));
 }
 
-export async function issueRefreshSession(res: Response, userId: number, req?: Request): Promise<string> {
+export async function issueRefreshSession(
+  res: Response,
+  userId: number,
+  req?: Request,
+  rememberMe = false
+): Promise<string> {
+  const ttlMs = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
   const rawToken = jwt.sign(
     { sub: String(userId), jti: crypto.randomUUID() },
     JWT_REFRESH_SECRET,
-    { expiresIn: '14d' }
+    { expiresIn: rememberMe ? '30d' : '24h' }
   );
-  const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + ttlMs);
   await db.insert(refreshTokens).values({
     userId,
     tokenHash: hashToken(rawToken),
@@ -79,19 +85,20 @@ export async function issueRefreshSession(res: Response, userId: number, req?: R
   });
 
   const isHttps = isSecureRequest(req);
-  const maxAge = 14 * 24 * 60 * 60;
+  const maxAge = Math.floor(ttlMs / 1000);
+  const cookieAttrs = [
+    'Path=/',
+    ...(rememberMe ? [`Max-Age=${maxAge}`] : []),
+    isHttps ? 'Secure; SameSite=None; Partitioned' : 'SameSite=Lax',
+  ];
   const refreshCookie = [
     `${REFRESH_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
-    'Path=/',
     'HttpOnly',
-    `Max-Age=${maxAge}`,
-    isHttps ? 'Secure; SameSite=None; Partitioned' : 'SameSite=Lax',
+    ...cookieAttrs,
   ].join('; ');
   const sessionFlagCookie = [
     'aarini_session=1',
-    'Path=/',
-    `Max-Age=${maxAge}`,
-    isHttps ? 'Secure; SameSite=None; Partitioned' : 'SameSite=Lax',
+    ...cookieAttrs,
   ].join('; ');
   res.setHeader('Set-Cookie', [refreshCookie, sessionFlagCookie]);
   return rawToken;

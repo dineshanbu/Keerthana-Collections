@@ -173,17 +173,19 @@ async function buildSummaryFromLineItems(
   const deliveryMethod = opts.deliveryMethod || 'Standard Delivery';
   const stateOrPincode = opts.stateOrPincode;
   const prodIds = rows.map((r) => r.product.id);
-  const [imgs, varRows] =
+  const [imgs, varRows, activeCoupons] = await Promise.all([
     prodIds.length > 0
-      ? await Promise.all([
-          db
-            .select()
-            .from(productImages)
-            .where(inArray(productImages.productId, prodIds))
-            .orderBy(asc(productImages.sortOrder)),
-          db.select().from(productVariants).where(inArray(productVariants.productId, prodIds)),
-        ])
-      : [[], []];
+      ? db
+          .select()
+          .from(productImages)
+          .where(inArray(productImages.productId, prodIds))
+          .orderBy(asc(productImages.sortOrder))
+      : Promise.resolve([]),
+    prodIds.length > 0
+      ? db.select().from(productVariants).where(inArray(productVariants.productId, prodIds))
+      : Promise.resolve([]),
+    db.select().from(coupons).where(eq(coupons.isActive, true)).orderBy(asc(coupons.minOrderAmount)),
+  ]);
   const imgMap = new Map<number, string>();
   for (const i of imgs) {
     if (!imgMap.has(i.productId)) imgMap.set(i.productId, i.imageUrl);
@@ -197,6 +199,7 @@ async function buildSummaryFromLineItems(
 
   const mapped = rows.map(({ item, product }) => {
     const pVars = variantMap.get(product.id) || [];
+    const defaultLegacyLabel = `${product.sareeLength} • ${product.blouseAvailable ? 'With Blouse' : 'No Blouse'}`;
     const matchedVar = item.variantLabel
       ? pVars.find(
           (v) =>
@@ -206,7 +209,25 @@ async function buildSummaryFromLineItems(
       : null;
     const variantDeltaPaise = matchedVar ? toPaise(matchedVar.priceDelta) : 0;
     const unitPricePaise = toPaise(product.sellingPrice) + variantDeltaPaise;
+    const regularUnitPricePaise = Math.max(unitPricePaise, toPaise(product.regularPrice) + variantDeltaPaise);
     const lineTotalPaise = unitPricePaise * item.quantity;
+
+    let unavailableReason: string | null = null;
+    if (product.status !== 'published') {
+      unavailableReason = 'This saree is currently unavailable.';
+    } else if (product.stockQuantity <= 0) {
+      unavailableReason = 'Currently out of stock.';
+    } else if (item.quantity > product.stockQuantity) {
+      unavailableReason = `Only ${product.stockQuantity} left in stock.`;
+    } else if (
+      item.variantLabel &&
+      pVars.length > 0 &&
+      !matchedVar &&
+      item.variantLabel !== defaultLegacyLabel
+    ) {
+      unavailableReason = 'Selected finishing option is unavailable. Please choose an available option.';
+    }
+
     return {
       id: item.id,
       productId: product.id,
@@ -215,13 +236,28 @@ async function buildSummaryFromLineItems(
       name: product.name,
       fabricType: product.fabricType,
       color: product.color,
-      variantLabel: item.variantLabel || `${product.sareeLength} • ${product.blouseAvailable ? 'With Blouse' : 'No Blouse'}`,
+      sareeLength: product.sareeLength,
+      blouseAvailable: Boolean(product.blouseAvailable),
+      blouseLength: product.blouseLength,
+      productStatus: product.status,
+      variantLabel: item.variantLabel || defaultLegacyLabel,
+      availableVariants: pVars.map((v) => ({
+        id: v.id,
+        productId: v.productId,
+        sku: v.sku,
+        sareeLength: v.sareeLength,
+        blouseOption: v.blouseOption,
+        colorVariant: v.colorVariant,
+        priceDelta: Number(v.priceDelta),
+        stockQuantity: v.stockQuantity,
+      })),
       quantity: item.quantity,
       savedForLater: item.savedForLater,
       stockQuantity: product.stockQuantity,
       unitPrice: fromPaise(unitPricePaise),
-      regularPrice: Number(product.regularPrice),
+      regularPrice: fromPaise(regularUnitPricePaise),
       lineTotal: fromPaise(lineTotalPaise),
+      unavailableReason,
       primaryImage: imgMap.get(product.id) || null,
     };
   });
@@ -229,24 +265,52 @@ async function buildSummaryFromLineItems(
   const activeItems = mapped.filter((i) => !i.savedForLater);
   const savedItems = mapped.filter((i) => i.savedForLater);
   const subtotalPaise = activeItems.reduce((s, i) => s + toPaise(i.lineTotal), 0);
+  const originalSubtotalPaise = activeItems.reduce(
+    (s, i) => s + toPaise(i.regularPrice) * i.quantity,
+    0
+  );
+  const productDiscountPaise = Math.max(0, originalSubtotalPaise - subtotalPaise);
   const subtotal = fromPaise(subtotalPaise);
+  const originalSubtotal = fromPaise(originalSubtotalPaise);
+  const productDiscountAmount = fromPaise(productDiscountPaise);
   const itemCount = activeItems.reduce((s, i) => s + i.quantity, 0);
+  const hasInvalidItems = activeItems.some((i) => Boolean(i.unavailableReason));
+
+  const now = new Date();
+  const validCouponsList = activeCoupons.filter(
+    (c) =>
+      c.isActive &&
+      (!c.startsAt || new Date(c.startsAt) <= now) &&
+      (!c.expiresAt || new Date(c.expiresAt) >= now) &&
+      (c.usageLimit === null || c.usageLimit === undefined || c.usedCount < c.usageLimit)
+  );
+  const availableCoupons = validCouponsList.map((c) => {
+    const minOrderAmount = Number(c.minOrderAmount || 0);
+    const isEligible = subtotalPaise > 0 && subtotalPaise >= toPaise(minOrderAmount);
+    return {
+      code: c.code,
+      description: c.description,
+      discountType: c.discountType,
+      discountValue: Number(c.discountValue),
+      minOrderAmount,
+      maxDiscountAmount: c.maxDiscountAmount != null ? Number(c.maxDiscountAmount) : null,
+      expiresAt: c.expiresAt ? new Date(c.expiresAt).toISOString() : null,
+      isEligible,
+      amountNeeded: isEligible ? 0 : fromPaise(Math.max(0, toPaise(minOrderAmount) - subtotalPaise)),
+    };
+  });
 
   let discountPaise = 0;
   let appliedCoupon: { code: string; description: string | null } | null = null;
+  let couponNotice: string | null = null;
   if (opts.couponCode && subtotalPaise > 0) {
-    const [cp] = await db
-      .select()
-      .from(coupons)
-      .where(and(eq(coupons.code, opts.couponCode.toUpperCase()), eq(coupons.isActive, true)))
-      .limit(1);
-    const now = new Date();
-    const couponValid =
-      cp &&
-      (!cp.startsAt || new Date(cp.startsAt) <= now) &&
-      (!cp.expiresAt || new Date(cp.expiresAt) >= now) &&
-      (cp.usageLimit === null || cp.usageLimit === undefined || cp.usedCount < cp.usageLimit);
-    if (couponValid && subtotalPaise >= toPaise(cp.minOrderAmount)) {
+    const requestedCode = opts.couponCode.toUpperCase();
+    const cp = validCouponsList.find((c) => c.code === requestedCode);
+    if (!cp) {
+      couponNotice = `Coupon ${requestedCode} has expired or is no longer active.`;
+    } else if (subtotalPaise < toPaise(cp.minOrderAmount)) {
+      couponNotice = `Add ₹${fromPaise(toPaise(cp.minOrderAmount) - subtotalPaise).toLocaleString('en-IN')} more to apply ${cp.code}.`;
+    } else {
       if (cp.discountType === 'fixed') {
         discountPaise = Math.min(subtotalPaise, toPaise(cp.discountValue));
       } else {
@@ -272,8 +336,11 @@ async function buildSummaryFromLineItems(
     items: activeItems,
     savedItems,
     itemCount,
+    originalSubtotal,
+    productDiscountAmount,
     subtotal: shippingCalc.merchandiseSubtotal,
     discountAmount: shippingCalc.discountAmount,
+    totalSavings: fromPaise(productDiscountPaise + toPaise(shippingCalc.discountAmount)),
     eligibleShippingSubtotal: shippingCalc.eligibleShippingSubtotal,
     shippingFee: shippingCalc.shippingCharge,
     taxAmount: shippingCalc.taxAmount,
@@ -289,6 +356,9 @@ async function buildSummaryFromLineItems(
     shippingDetails: shippingCalc,
     couponCode: appliedCoupon?.code || null,
     couponDescription: appliedCoupon?.description || null,
+    couponNotice,
+    availableCoupons,
+    hasInvalidItems,
     giftNote: opts.giftNote || '',
   };
 }
@@ -440,25 +510,116 @@ router.patch('/cart/items/:id', optionalAuth, async (req: AuthRequest, res) => {
       .limit(1);
     if (!existing) return res.status(404).json({ success: false, error: 'Cart item not found.' });
 
-    if (req.body?.quantity !== undefined) {
-      const qty = Number(req.body.quantity);
-      if (qty <= 0) {
+    const [prod] = await db.select().from(products).where(eq(products.id, existing.productId)).limit(1);
+    let notice: string | null = null;
+    let targetItemId = itemId;
+    let targetVariant = existing.variantLabel;
+    let targetSaved = existing.savedForLater;
+
+    if (req.body?.variantLabel !== undefined) {
+      const nextVariant = req.body.variantLabel ? String(req.body.variantLabel).trim() : null;
+      const pVars = await db
+        .select()
+        .from(productVariants)
+        .where(eq(productVariants.productId, existing.productId));
+      if (pVars.length > 0 && nextVariant) {
+        const valid = pVars.some(
+          (v) => `${v.sareeLength} • ${v.blouseOption}` === nextVariant || v.sareeLength === nextVariant
+        );
+        if (!valid) {
+          return res.status(400).json({ success: false, error: 'Selected finishing option is unavailable.' });
+        }
+      }
+      targetVariant = nextVariant;
+      const variantCond = nextVariant ? eq(cartItems.variantLabel, nextVariant) : isNull(cartItems.variantLabel);
+      const [duplicate] = await db
+        .select()
+        .from(cartItems)
+        .where(
+          and(
+            eq(cartItems.cartId, cart.id),
+            eq(cartItems.productId, existing.productId),
+            eq(cartItems.savedForLater, existing.savedForLater),
+            variantCond
+          )
+        )
+        .limit(1);
+
+      if (duplicate && duplicate.id !== itemId) {
+        const mergedQty = Math.min(Math.max(1, prod?.stockQuantity || 10), duplicate.quantity + existing.quantity);
+        await db.update(cartItems).set({ quantity: mergedQty }).where(eq(cartItems.id, duplicate.id));
         await db.delete(cartItems).where(eq(cartItems.id, itemId));
+        targetItemId = duplicate.id;
       } else {
-        const [prod] = await db.select().from(products).where(eq(products.id, existing.productId)).limit(1);
-        const safeQty = Math.min(prod?.stockQuantity || qty, qty);
-        await db.update(cartItems).set({ quantity: safeQty }).where(eq(cartItems.id, itemId));
+        await db.update(cartItems).set({ variantLabel: nextVariant }).where(eq(cartItems.id, itemId));
       }
     }
+
     if (req.body?.savedForLater !== undefined) {
-      await db
-        .update(cartItems)
-        .set({ savedForLater: Boolean(req.body.savedForLater) })
-        .where(eq(cartItems.id, itemId));
+      const nextSaved = Boolean(req.body.savedForLater);
+      if (!nextSaved) {
+        if (!prod || prod.status !== 'published' || prod.stockQuantity <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'This saree is currently out of stock or unavailable.',
+          });
+        }
+        const safeMoveQty = Math.min(existing.quantity, prod.stockQuantity);
+        if (safeMoveQty < existing.quantity) {
+          notice = `Quantity adjusted to ${safeMoveQty} based on available stock.`;
+        }
+        const variantCond = targetVariant ? eq(cartItems.variantLabel, targetVariant) : isNull(cartItems.variantLabel);
+        const [existingActive] = await db
+          .select()
+          .from(cartItems)
+          .where(
+            and(
+              eq(cartItems.cartId, cart.id),
+              eq(cartItems.productId, existing.productId),
+              eq(cartItems.savedForLater, false),
+              variantCond
+            )
+          )
+          .limit(1);
+        if (existingActive && existingActive.id !== targetItemId) {
+          const combined = Math.min(prod.stockQuantity, existingActive.quantity + safeMoveQty);
+          await db.update(cartItems).set({ quantity: combined }).where(eq(cartItems.id, existingActive.id));
+          await db.delete(cartItems).where(eq(cartItems.id, targetItemId));
+          targetItemId = existingActive.id;
+        } else {
+          await db
+            .update(cartItems)
+            .set({ savedForLater: false, quantity: safeMoveQty })
+            .where(eq(cartItems.id, targetItemId));
+        }
+      } else {
+        await db.update(cartItems).set({ savedForLater: true }).where(eq(cartItems.id, targetItemId));
+      }
+      targetSaved = nextSaved;
+    }
+
+    if (req.body?.quantity !== undefined && !targetSaved) {
+      const qty = Number(req.body.quantity);
+      if (qty <= 0) {
+        await db.delete(cartItems).where(eq(cartItems.id, targetItemId));
+      } else {
+        if (!prod || prod.status !== 'published' || prod.stockQuantity <= 0) {
+          return res.status(400).json({ success: false, error: 'This saree is currently out of stock.' });
+        }
+        const safeQty = Math.min(prod.stockQuantity, qty);
+        if (qty > prod.stockQuantity) {
+          notice = `Only ${prod.stockQuantity} available in stock.`;
+        }
+        await db.update(cartItems).set({ quantity: safeQty }).where(eq(cartItems.id, targetItemId));
+      }
+    } else if (req.body?.quantity !== undefined) {
+      const qty = Number(req.body.quantity);
+      if (qty <= 0) await db.delete(cartItems).where(eq(cartItems.id, targetItemId));
+      else await db.update(cartItems).set({ quantity: qty }).where(eq(cartItems.id, targetItemId));
     }
 
     const summary = await buildCartSummary(cart);
-    return res.json({ success: true, cart: summary });
+    return res.json({ success: true, cart: summary, notice });
   } catch {
     return res.status(500).json({ success: false, error: 'Unable to update cart item.' });
   }

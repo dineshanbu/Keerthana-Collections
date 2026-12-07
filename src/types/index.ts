@@ -145,6 +145,11 @@ export interface Product {
   attributes?: { groupId: number; groupName: string; groupSlug: string; valueId?: number | null; valueText: string }[];
 }
 
+export interface CartAvailableCoupon extends AvailableOffer {
+  isEligible: boolean;
+  amountNeeded: number;
+}
+
 export interface CartItem {
   id: number;
   productId: number;
@@ -153,13 +158,19 @@ export interface CartItem {
   name: string;
   fabricType: string;
   color: string;
+  sareeLength?: string;
+  blouseAvailable?: boolean;
+  blouseLength?: string;
+  productStatus?: string;
   variantLabel?: string | null;
+  availableVariants?: ProductVariant[];
   quantity: number;
   savedForLater: boolean;
   stockQuantity: number;
   unitPrice: number;
   regularPrice: number;
   lineTotal: number;
+  unavailableReason?: string | null;
   primaryImage?: string | null;
 }
 
@@ -168,8 +179,11 @@ export interface CartSummary {
   items: CartItem[];
   savedItems: CartItem[];
   itemCount: number;
+  originalSubtotal?: number;
+  productDiscountAmount?: number;
   subtotal: number;
   discountAmount: number;
+  totalSavings?: number;
   eligibleShippingSubtotal?: number;
   shippingFee: number;
   taxAmount: number;
@@ -184,6 +198,9 @@ export interface CartSummary {
   matchedZoneName?: string | null;
   couponCode?: string | null;
   couponDescription?: string | null;
+  couponNotice?: string | null;
+  availableCoupons?: CartAvailableCoupon[];
+  hasInvalidItems?: boolean;
   giftNote: string;
 }
 

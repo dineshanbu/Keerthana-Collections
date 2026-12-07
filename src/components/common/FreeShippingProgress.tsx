@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Truck } from 'lucide-react';
+import { CheckCircle2, Truck } from 'lucide-react';
 import { formatINR } from '../../services/api';
 import type { CartSummary } from '../../types';
 
@@ -24,39 +24,42 @@ export const FreeShippingProgress: React.FC<{
       ? Math.min(100, Math.round((eligible / threshold) * 100))
       : 100;
 
+  if (qualified) {
+    return (
+      <div
+        data-free-shipping-progress="true"
+        data-free-shipping-qualified="true"
+        className={`rounded-[10px] border border-[#B6DFC2] bg-[#EEF9F1] flex items-center gap-2 text-[12.5px] font-semibold text-[#1F6E3D] ${
+          compact ? 'px-3 py-2' : 'px-3 py-2.5'
+        }`}
+      >
+        <Truck className="w-4 h-4 text-[#1F6E3D] shrink-0" />
+        <CheckCircle2 className="w-4 h-4 text-[#1F6E3D] shrink-0" />
+        <span>You&apos;ve unlocked FREE delivery!</span>
+      </div>
+    );
+  }
+
   return (
     <div
       data-free-shipping-progress="true"
-      className={`rounded-xl border transition-colors ${
-        qualified
-          ? 'bg-[#EEF9F1] border-[#B6DFC2]'
-          : 'bg-[#FDF4EF] border-[#E5D1BA]'
-      } ${compact ? 'p-3 space-y-1.5' : 'p-4 space-y-2 shadow-2xs'}`}
+      data-free-shipping-qualified="false"
+      className={`rounded-[10px] border border-[#E5D1BA] bg-[#FCF7F2] ${
+        compact ? 'p-2.5 space-y-1.5' : 'p-3 space-y-1.5'
+      }`}
     >
-      <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-        <span className={`inline-flex items-center gap-1.5 ${qualified ? 'text-[#1F6E3D]' : 'text-[#800E30]'}`}>
-          {qualified ? (
-            <Sparkles className="w-4 h-4 text-[#D4A15A] animate-pulse shrink-0" />
-          ) : (
-            <Truck className="w-4 h-4 text-[#D4A15A] shrink-0" />
-          )}
-          <span>
-            {qualified
-              ? "Congratulations! You've unlocked FREE shipping."
-              : `Add ${formatINR(remaining)} more to unlock FREE shipping.`}
+      <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[#800E30]">
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <Truck className="w-4 h-4 text-[#D4A15A] shrink-0" />
+          <span className="truncate">
+            Add {formatINR(remaining)} more to unlock FREE delivery
           </span>
         </span>
-        <span className={`tabular-nums shrink-0 ${qualified ? 'text-[#1F6E3D]' : 'text-[#800E30]'}`}>
-          {progress}%
-        </span>
+        <span className="tabular-nums shrink-0 text-[11px]">{progress}%</span>
       </div>
-      <div className={`h-2 rounded-full overflow-hidden ${qualified ? 'bg-[#D5EEDB]' : 'bg-[#EFE0D7]'}`}>
+      <div className="h-1.5 rounded-full overflow-hidden bg-[#EFE0D7]">
         <div
-          className={`h-full transition-all duration-500 rounded-full ${
-            qualified
-              ? 'bg-gradient-to-r from-[#2D8B55] via-[#1F6E3D] to-[#D4A15A]'
-              : 'bg-gradient-to-r from-[#D4A15A] via-[#A64253] to-[#800E30]'
-          }`}
+          className="h-full transition-all duration-300 rounded-full bg-gradient-to-r from-[#D4A15A] to-[#800E30]"
           style={{ width: `${progress}%` }}
         />
       </div>
